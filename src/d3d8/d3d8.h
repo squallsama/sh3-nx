@@ -35,6 +35,7 @@ typedef struct Res {
     GLuint buf;                  /* vertex and index buffers */
     int is_depth, is_rt;
     uint32_t pal_idx, pal_ver;   /* P8 textures: the palette their GL copy was expanded with */
+    int scale;                   /* render targets and their depth: the GL copy is this many times bigger */
 } Res;
 
 /* Work per frame, logged once a second with log=1 (dev_Present): where a slow frame goes. */
@@ -90,6 +91,8 @@ uint32_t res_surface(uint32_t w, uint32_t h, uint32_t fmt, int is_rt, int is_dep
 uint32_t res_buffer(int kind, uint32_t size, uint32_t usage, uint32_t fmt_or_fvf, uint32_t pool);
 void res_upload_dirty(Res *t);   /* pushes locked texture levels to GL before a draw samples them */
 void res_bind_targets(void);     /* attaches dev->rt / dev->ds to the FBO */
+void res_scale_target(uint32_t obj);  /* a render target or depth surface the game made: drawn bigger */
+extern int d3d_rt_scale;         /* the bound render target's scale (viewport and scissor) */
 void res_msaa_resolve(void);     /* the multisampled back buffer into its texture, before it is read */
 int res_msaa_clear(int depth);   /* a full clear of the back buffer: MSAA again after a write around it */
 void res_msaa_clear_depth(GLbitfield bits);  /* the auto depth cleared with another target: the same here */

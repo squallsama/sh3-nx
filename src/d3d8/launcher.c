@@ -182,7 +182,8 @@ static Opt opts[] = {
      {"Auto", "720p", "1080p", "1440p", "4K", "4:3 (960x720)", "4:3 (640x480)"}},
     {"Game threads", "cores", {"3", "1"}, {"Three cores", "One core"}},
     {"Frame rate counter", "fps", {"0", "1"}, {"Off", "On"}},
-    {"Anti-aliasing", "msaa", {"4", "8", "2", "0"}, {"MSAA x4", "MSAA x8", "MSAA x2", "Off"}},
+    {"Scene resolution", "rtscale", {"auto", "4", "3", "2", "1"}, {"Auto", "x4 (2048)", "x3 (1536)", "x2 (1024)", "Original (512)"}},
+    {"Anti-aliasing (UI)", "msaa", {"0", "4", "8", "2"}, {"Off", "MSAA x4", "MSAA x8", "MSAA x2"}},
     {"Texture filtering", "aniso", {"16", "8", "4", "0"}, {"Anisotropic x16", "Anisotropic x8", "Anisotropic x4", "Off"}},
     {"VSync", "vsync", {"0", "1"}, {"Off", "On"}},
 };

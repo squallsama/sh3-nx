@@ -495,6 +495,7 @@ METHOD(dev_GetGammaRamp, 2) {
 METHOD(dev_CreateTexture, 8) {
     if (ARG(4) & 1) rt_log("render target texture %ux%u, %u levels, format %u", ARG(1), ARG(2), ARG(3), ARG(5));
     MEM32(ARG(7)) = res_texture(ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6), 0);
+    if (ARG(4) & 3) res_scale_target(MEM32(ARG(7)));
     return MEM32(ARG(7)) ? 0 : D3DERR_INVALIDCALL;
 }
 METHOD(dev_CreateCubeTexture, 7) {
@@ -503,8 +504,17 @@ METHOD(dev_CreateCubeTexture, 7) {
 }
 METHOD(dev_CreateVertexBuffer, 6) { MEM32(ARG(5)) = res_buffer(RES_VB, ARG(1), ARG(2), ARG(3), ARG(4)); return 0; }
 METHOD(dev_CreateIndexBuffer, 6) { MEM32(ARG(5)) = res_buffer(RES_IB, ARG(1), ARG(2), ARG(3), ARG(4)); return 0; }
-METHOD(dev_CreateRenderTarget, 7) { rt_log("render target surface %ux%u, format %u", ARG(1), ARG(2), ARG(3)); MEM32(ARG(6)) = res_surface(ARG(1), ARG(2), ARG(3), 1, 0); return 0; }
-METHOD(dev_CreateDepthStencilSurface, 6) { MEM32(ARG(5)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 1); return 0; }
+METHOD(dev_CreateRenderTarget, 7) {
+    rt_log("render target surface %ux%u, format %u", ARG(1), ARG(2), ARG(3));
+    MEM32(ARG(6)) = res_surface(ARG(1), ARG(2), ARG(3), 1, 0);
+    res_scale_target(MEM32(ARG(6)));
+    return 0;
+}
+METHOD(dev_CreateDepthStencilSurface, 6) {
+    MEM32(ARG(5)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 1);
+    res_scale_target(MEM32(ARG(5)));
+    return 0;
+}
 METHOD(dev_CreateImageSurface, 5) { MEM32(ARG(4)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 0); return 0; }
 int d3d_trace_now(void) { return rt_frame % 1800 == 600; }  /* one frame every 30 s, from 10 s in */
 static void trace_pass(const char *what) {
@@ -561,7 +571,8 @@ METHOD(dev_Clear, 7) {
     if (ARG(1) && ARG(2))
         for (uint32_t i = 0; i < ARG(1); i++) {
             int32_t *r = GPTR(ARG(2) + 16 * i);  /* D3DRECT x1 y1 x2 y2 */
-            glScissor(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+            const int k = d3d_rt_scale;
+            glScissor(r[0] * k, r[1] * k, (r[2] - r[0]) * k, (r[3] - r[1]) * k);
             glClear(mask);
         }
     else glClear(mask);
@@ -776,9 +787,10 @@ static GLenum stencil_op(uint32_t o) {
 static GLenum cmp_func(uint32_t c) { return c >= 1 && c <= 8 ? GL_NEVER + c - 1 : GL_ALWAYS; }
 
 static void apply_viewport_scissor(int scissor) {
-    glViewport(dev->vp_x, dev->vp_y, dev->vp_w, dev->vp_h);
+    const float k = (float)d3d_rt_scale;  /* a bigger render target (d3d8_res.c) */
+    glViewport(dev->vp_x * k, dev->vp_y * k, dev->vp_w * k, dev->vp_h * k);
     glDepthRange(dev->vp_minz, dev->vp_maxz);
-    if (scissor) { glEnable(GL_SCISSOR_TEST); glScissor(dev->vp_x, dev->vp_y, dev->vp_w, dev->vp_h); }
+    if (scissor) { glEnable(GL_SCISSOR_TEST); glScissor(dev->vp_x * k, dev->vp_y * k, dev->vp_w * k, dev->vp_h * k); }
     else glDisable(GL_SCISSOR_TEST);
 }
 

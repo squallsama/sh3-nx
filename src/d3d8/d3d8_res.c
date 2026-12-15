@@ -160,6 +160,31 @@ uint32_t res_buffer(int kind, uint32_t size, uint32_t usage, uint32_t fmt_or_fvf
     return b->obj;
 }
 
+/* ---- bigger render targets (rtscale= in sh3.ini) ----
+ * The game draws its whole scene into a 512x512 texture, runs its effects through 256x256 ones and stretches the
+ * result over the screen, so at 1080p the 3D image was a 512-pixel one blown up. Render targets of 128x128 and up
+ * and the depth surfaces the game makes get GL textures this many times bigger; the game still sees their D3D
+ * size (descriptions, locks, viewports), and the viewport, scissor, copies and locks are scaled in between. */
+int d3d_rt_scale = 1;
+static int scene_scale(void) {
+    int k = rt_scene_scale > 0 ? rt_scene_scale : (int)((rt_res_h + 180) / 360);  /* auto: 720p x2, 1080p x3, 1440p x4 */
+    return k < 1 ? 1 : k > 4 ? 4 : k;
+}
+static int scale_of(Res *s) {
+    Res *t = s->parent ? s->parent : s;
+    return t->scale > 1 ? t->scale : 1;
+}
+void res_scale_target(uint32_t obj) {
+    Res *r = res_of(obj);
+    int k = scene_scale();
+    if (!r || k < 2 || r->kind == RES_CUBE || r->w < 128 || r->h < 128) return;
+    static int logged;
+    if (!logged++) rt_log("render targets: drawn x%d", k);
+    r->scale = k;
+    for (uint32_t l = 0; l < 14; l++)
+        if (r->surf[0][l]) res_of(r->surf[0][l])->scale = k;
+}
+
 /* ---- GL side ---- */
 
 static GLenum face_target(Res *t, int face) {
@@ -176,9 +201,10 @@ static void gl_ensure(Res *t) {
     uint32_t levels = t->kind == RES_SURFACE ? 1 : t->levels;
     glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, levels - 1);
     glTexParameteriv(target, GL_TEXTURE_SWIZZLE_RGBA, f->swz);
+    const uint32_t k = (uint32_t)scale_of(t), bw = t->w * k, bh = t->h * k;
     for (int face = 0; face < (t->kind == RES_CUBE ? 6 : 1); face++)
         for (uint32_t l = 0; l < levels; l++) {
-            uint32_t w = t->w >> l ? t->w >> l : 1, h = t->h >> l ? t->h >> l : 1, pitch, size;
+            uint32_t w = bw >> l ? bw >> l : 1, h = bh >> l ? bh >> l : 1, pitch, size;
             if (t->is_depth)
                 glTexImage2D(face_target(t, face), l, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL,
                              GL_UNSIGNED_INT_24_8, NULL);
@@ -191,10 +217,48 @@ static void gl_ensure(Res *t) {
 
 static GLuint surface_tex(Res *s) { if (s->parent) { gl_ensure(s->parent); return s->parent->tex; } gl_ensure(s); return s->tex; }
 
+/* Scaled targets: their D3D-sized image goes through a scratch texture, stretched by a blit. */
+static GLuint scr_tex, scr_fb[2];
+static uint32_t scr_w, scr_h;
+static GLenum scr_ifmt;
+static void scratch(uint32_t w, uint32_t h, GLenum ifmt) {
+    if (!scr_tex) { glGenTextures(1, &scr_tex); glGenFramebuffers(2, scr_fb); }
+    gl_tex_epoch++, glBindTexture(GL_TEXTURE_2D, scr_tex);
+    if (scr_w != w || scr_h != h || scr_ifmt != ifmt) {
+        glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+        scr_w = w, scr_h = h, scr_ifmt = ifmt;
+    }
+}
+static void rebind_fbo(void);
+/* D3D-sized pixels (x, y, w, h in D3D units, rows of row_len pixels) into a scaled target's level. */
+static void upload_scaled(Res *s, int x, int y, int w, int h, const void *px, int row_len) {
+    const Fmt *f = fmt_info(s->fmt);
+    const int k = scale_of(s);
+    scratch(w, h, f->ifmt);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, row_len);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, f->gfmt, f->type, px);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, scr_fb[0]);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scr_tex, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scr_fb[1]);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface_tex(s), s->level);
+    glDisable(GL_SCISSOR_TEST);
+    glBlitFramebuffer(0, 0, w, h, x * k, y * k, (x + w) * k, (y + h) * k, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    rebind_fbo();
+}
+
 /* Uploads one level from its guest copy. */
 static void upload_level(Res *t, Res *s) {
     const Fmt *f = fmt_info(s->fmt);
     GLenum target = face_target(t, s->face);
+    if (scale_of(s) > 1 && !f->block && s->fmt != FMT_P8) {  /* a locked render target texture */
+        d3d_stats.tex_uploads++;
+        upload_scaled(s, 0, 0, s->w, s->h, GPTR(s->mem), s->w);
+        s->dirty = 0;
+        return;
+    }
     d3d_stats.tex_uploads++;
     d3d_stats.tex_bytes += s->size;
     gl_tex_epoch++, glBindTexture(t->kind == RES_CUBE ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, t->tex);
@@ -402,6 +466,7 @@ int res_msaa_clear(int depth) {
 void res_bind_targets(void) {
     Res *rt = res_of(dev->rt), *ds = res_of(dev->ds);
     if (dev->rt == dev->backbuffer && ms_ready(rt) && !ms_stale) {
+        d3d_rt_scale = 1;
         glBindFramebuffer(GL_FRAMEBUFFER, ms_fbo);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, ds ? ms_depth : 0);
         ms_bound = ms_dirty = 1;
@@ -412,8 +477,11 @@ void res_bind_targets(void) {
     if (ms_bound) { ms_bound = 0; res_msaa_resolve(); }
     GLuint depth = ds ? surface_tex(ds) : 0;
     int depth_level = ds ? ds->level : 0;
-    if (ds && (ds->w < rt->w || ds->h < rt->h)) {
-        depth = spare_depth(ds->w > rt->w ? ds->w : rt->w, ds->h > rt->h ? ds->h : rt->h);
+    const uint32_t kr = (uint32_t)scale_of(rt), kd = ds ? (uint32_t)scale_of(ds) : 1;
+    const uint32_t rw = rt->w * kr, rh = rt->h * kr, dw = ds ? ds->w * kd : 0, dh = ds ? ds->h * kd : 0;
+    d3d_rt_scale = (int)kr;
+    if (ds && (dw < rw || dh < rh)) {
+        depth = spare_depth(dw > rw ? dw : rw, dh > rh ? dh : rh);
         depth_level = 0;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, dev->fbo);
@@ -425,6 +493,8 @@ void res_bind_targets(void) {
 }
 
 /* Reads a render target back into the surface's guest copy, for locks of rendered images. */
+static void rebind_fbo(void) { glBindFramebuffer(GL_FRAMEBUFFER, ms_bound ? ms_fbo : dev->fbo); }
+
 static void readback(Res *s) {
     if (s == res_of(dev->backbuffer)) res_msaa_resolve();
     const Fmt *f = fmt_info(s->fmt);
@@ -434,10 +504,19 @@ static void readback(Res *s) {
     glGenFramebuffers(1, &fb);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fb);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface_tex(s), s->level);
+    const int k = scale_of(s);
+    if (k > 1) {  /* shrunk to its D3D size first */
+        scratch(s->w, s->h, f->ifmt);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, scr_fb[1]);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scr_tex, 0);
+        glDisable(GL_SCISSOR_TEST);
+        glBlitFramebuffer(0, 0, s->w * k, s->h * k, 0, 0, s->w, s->h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, scr_fb[1]);
+    }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, s->w, s->h, f->gfmt, f->type, GPTR(s->mem));
     glDeleteFramebuffers(1, &fb);
-    glBindFramebuffer(GL_FRAMEBUFFER, ms_bound ? ms_fbo : dev->fbo);
+    rebind_fbo();
 }
 
 /* The last presented frame. Direct3D's front buffer is what was last shown, not the back buffer the game has
@@ -509,7 +588,9 @@ uint32_t res_copy_rects(uint32_t src_o, uint32_t rects, uint32_t n, uint32_t dst
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fb[1]);
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface_tex(dst), dst->level);
             glDisable(GL_SCISSOR_TEST);
-            glBlitFramebuffer(r[0], r[1], r[2], r[3], dx, dy, dx + w, dy + h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            const int ks = scale_of(src), kd = scale_of(dst);
+            glBlitFramebuffer(r[0] * ks, r[1] * ks, r[2] * ks, r[3] * ks, dx * kd, dy * kd, (dx + w) * kd, (dy + h) * kd,
+                              GL_COLOR_BUFFER_BIT, ks == kd ? GL_NEAREST : GL_LINEAR);
             glDeleteFramebuffers(2, fb);
             res_bind_targets();
             continue;
@@ -522,6 +603,8 @@ uint32_t res_copy_rects(uint32_t src_o, uint32_t rects, uint32_t n, uint32_t dst
                 memcpy(GPTR(dst->mem + (dy / div + y) * dst->pitch + dx / div * bpp),
                        GPTR(src->mem + (r[1] / div + y) * src->pitch + r[0] / div * bpp), w / div * bpp);
             mark_dirty(dst);
+        } else if (scale_of(dst) > 1) {  /* guest copy into a scaled render target */
+            upload_scaled(dst, dx, dy, w, h, GPTR(src->mem + r[1] * src->pitch + r[0] * f->bpp), src->w);
         } else {         /* guest copy into a render target */
             gl_tex_epoch++, glBindTexture(GL_TEXTURE_2D, surface_tex(dst));
             glPixelStorei(GL_UNPACK_ROW_LENGTH, src->w);
@@ -584,6 +667,7 @@ static uint32_t lock_surface(Res *s, uint32_t locked, uint32_t rect) {
 static uint32_t unlock_surface(Res *s) {
     if (!s) return D3DERR_INVALIDCALL;
     if (s->parent || !s->is_rt) mark_dirty(s);
+    else if (scale_of(s) > 1) upload_scaled(s, 0, 0, s->w, s->h, GPTR(s->mem), s->w);
     else {  /* a locked render target: push the guest copy back */
         const Fmt *f = fmt_info(s->fmt);
         ms_written(s);
