@@ -519,6 +519,17 @@ static void readback(Res *s) {
     rebind_fbo();
 }
 
+/* With log=1, the first copies, front buffer reads and locks of render targets, for the transitions. */
+static int copies_logged, frames_traced;
+extern int d3d_trace_until;
+static void trace_around(void) { if (frames_traced < 8 && d3d_trace_until < rt_frame) { d3d_trace_until = rt_frame + 1; frames_traced += 2; } }
+static const char *res_desc(Res *r, char *buf, size_t n) {
+    if (!r) return "none";
+    snprintf(buf, n, "%s %ux%u x%d fmt %u%s", r == res_of(dev->backbuffer) ? "back buffer" : r->is_rt ? "target" : r->is_depth ? "depth" : "image",
+             r->w, r->h, scale_of(r), r->fmt, r->parent ? " (texture level)" : "");
+    return buf;
+}
+
 /* The last presented frame. Direct3D's front buffer is what was last shown, not the back buffer the game has
  * already cleared for the next frame; the game uses it for the transition cross-fades and the save thumbnail. */
 static GLuint front_tex, front_fbo;
@@ -548,6 +559,7 @@ void res_snapshot_front(void) {  /* called by Present with the back buffer bound
 /* GetFrontBuffer: the last presented image into an A8R8G8B8 image surface. */
 uint32_t res_read_front(uint32_t dst_o) {
     Res *src = res_of(dev->backbuffer), *dst = res_of(dst_o);
+    if (copies_logged < 60) { copies_logged++; trace_around(); char a[96]; rt_log("front buffer -> %s (frame %d)", res_desc(dst, a, sizeof a), rt_frame); }
     res_msaa_resolve();
     if (!dst || !dst->mem || dst->fmt != FMT_A8R8G8B8) return D3DERR_INVALIDCALL;
     GLuint fb;
@@ -570,6 +582,15 @@ uint32_t res_read_front(uint32_t dst_o) {
 
 uint32_t res_copy_rects(uint32_t src_o, uint32_t rects, uint32_t n, uint32_t dst_o, uint32_t points) {
     Res *src = res_of(src_o), *dst = res_of(dst_o);
+    if (copies_logged < 60) {
+        copies_logged++;
+        trace_around();
+        char a[96], b[96];
+        const int32_t *r0 = rects ? (const int32_t *)GPTR(rects) : NULL;
+        const int32_t *p0 = points ? (const int32_t *)GPTR(points) : NULL;
+        rt_log("copy: %s -> %s, %u rects, first %d,%d-%d,%d to %d,%d (frame %d)", res_desc(src, a, sizeof a), res_desc(dst, b, sizeof b), n,
+               r0 ? r0[0] : 0, r0 ? r0[1] : 0, r0 ? r0[2] : -1, r0 ? r0[3] : -1, p0 ? p0[0] : -1, p0 ? p0[1] : -1, rt_frame);
+    }
     if (src->fmt != dst->fmt && !(src->is_rt && dst->is_rt)) return D3DERR_INVALIDCALL;
     if (src == res_of(dev->backbuffer) || dst == res_of(dev->backbuffer)) res_msaa_resolve();
     ms_written(dst);
@@ -653,6 +674,11 @@ static Res *level_of(Res *t, int face, uint32_t l) { return l < t->levels ? res_
 
 static uint32_t lock_surface(Res *s, uint32_t locked, uint32_t rect) {
     if (!s) return D3DERR_INVALIDCALL;
+    if ((s->is_rt || s->is_depth) && copies_logged < 60) {
+        copies_logged++;
+        char a[96];
+        rt_log("lock: %s%s (frame %d)", res_desc(s, a, sizeof a), rect ? " (a rect)" : "", rt_frame);
+    }
     if (!s->mem) readback(s);
     uint32_t off = 0;
     if (rect) {

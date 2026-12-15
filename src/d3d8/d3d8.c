@@ -516,7 +516,8 @@ METHOD(dev_CreateDepthStencilSurface, 6) {
     return 0;
 }
 METHOD(dev_CreateImageSurface, 5) { MEM32(ARG(4)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 0); return 0; }
-int d3d_trace_now(void) { return rt_frame % 1800 == 600; }  /* one frame every 30 s, from 10 s in */
+int d3d_trace_until = -1;  /* set by the first copies (d3d8_res.c): the frames around them are traced too */
+int d3d_trace_now(void) { return rt_frame % 1800 == 600 || rt_frame <= d3d_trace_until; }  /* one frame every 30 s, from 10 s in */
 static void trace_pass(const char *what) {
     static uint32_t last;
     uint32_t n = d3d_stats.draws + d3d_stats.up_draws;
