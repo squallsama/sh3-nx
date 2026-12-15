@@ -8,6 +8,8 @@
 </div>
 <h1 align=center>Silent Hill 3 — Nintendo Switch 2 port</h1>
 
+<p align=center><a href="README_RU.md">Русский</a> · <b>English</b></p>
+
 <p align=center><b>v0.06-switch2</b></p>
 
 A fork of [cutarev/sh3-nx](https://github.com/cutarev/sh3-nx), the native Nintendo Switch port of the PC version
@@ -31,8 +33,8 @@ is reimplemented on top of SDL2 and OpenGL.
 ## Features
 
 - **Native code**: every function of `sh3.exe` runs as ARM64 code; no emulator, no Wine.
-- **Launcher**: Play and Options before the game; Options changes the resolution and the game threads in `sh3.ini`
-  on the console.
+- **Launcher**: Play and Options before the game; Options changes `sh3.ini` on the console. Its menus are in
+  English or Russian (Options > Menu language).
 - **Widescreen**: 16:9 at 1280x720 by default, 1920x1080 for docked play, or the original 4:3
   (ThirteenAG's WidescreenFix, ported). The camera widens in gameplay, cutscenes keep their framing without the
   letterbox, and menus and HUD stay in a centered 4:3 area.
@@ -192,11 +194,12 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 
 ## Settings
 
-`sh3.ini`, next to the NRO (every line is optional); the launcher's Options screen sets `resolution`, `cores`,
-`lang`, `voice`, `fps`, `rtscale`, `msaa`, `aniso` and `vsync`:
+`sh3.ini`, next to the NRO (every line is optional); the launcher's Options screen sets `ui`, `resolution`, `lang`,
+`voice`, `cores`, `fps`, `rtscale`, `msaa`, `aniso` and `vsync`:
 
 | Setting | Effect |
 | --- | --- |
+| `ui=ru` | the launcher's menus in Russian; `en` (the default) in English |
 | `resolution=auto` | the default: 2560x1440 docked, 1920x1080 in handheld mode. Or a size: `1280x720`, `1920x1080`, `2560x1440`, `3840x2160`, `960x720` or `640x480` for the original 4:3 |
 | `rtscale=auto` | the scene's render targets drawn `2`, `3` or `4` times bigger, or `1` for the original 512x512; `auto` (the default) is x2 at 720p, x3 at 1080p and x4 at 1440p and above |
 | `lang=ru` | `en` for New Edition's English text and textures; `ru` (the default) keeps what is installed |
@@ -300,6 +303,7 @@ Switch too (`log=1`). `tools/fuzz.py` checks the lifter's instruction semantics 
 - **[xboxrecomp](https://github.com/sp00nznet/xboxrecomp)** by sp00nznet: the x86 to C lifter.
 - **nfsmw-nx**, the Need for Speed: Most Wanted Switch port, for the Horizon guest-memory technique.
 - **[devkitPro](https://devkitpro.org) and [switchbrew](https://github.com/switchbrew/libnx)**, SDL2, Mesa.
+- **DejaVu Sans Mono**: the Cyrillic letters of the launcher's font.
 
 ## Legal
 
