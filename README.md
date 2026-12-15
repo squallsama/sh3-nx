@@ -211,7 +211,7 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 | `voice=ru` | `en2003` or `en2012` for New Edition's English voices; `ru` (the default) keeps what is installed |
 | `fog=170` | the fog's complexity as Silent Hill 3 PC Fix sets it (lower is finer); `0` keeps the game's |
 | `sh2eggs=1` | the Silent Hill 2 easter eggs; `0` turns them off |
-| `rumble=300` | rumble strength in percent of what the game asks (the Switch 2's Joy-Con do not rumble through SDL yet) |
+| `rumble=300` | rumble strength in percent of what the game asks (0 turns it off); the rumble goes straight to the controller through hid |
 | `lowhealthcube=1` | the low health warning as a small cube; `0` keeps the game's icon |
 | `aniso=16` | anisotropic filtering, `16` (the default), `8`, `4` or `0` for off |
 | `msaa=0` | MSAA samples for the back buffer (the interface): `0` (the default), `2`, `4` or `8` |
