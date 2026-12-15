@@ -194,6 +194,8 @@ static GLuint surface_tex(Res *s) { if (s->parent) { gl_ensure(s->parent); retur
 static void upload_level(Res *t, Res *s) {
     const Fmt *f = fmt_info(s->fmt);
     GLenum target = face_target(t, s->face);
+    d3d_stats.tex_uploads++;
+    d3d_stats.tex_bytes += s->size;
     glBindTexture(t->kind == RES_CUBE ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, t->tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (f->block) glCompressedTexSubImage2D(target, s->level, 0, 0, s->w, s->h, f->ifmt, s->size, GPTR(s->mem));
@@ -281,6 +283,7 @@ void res_bind_targets(void) {
 /* Reads a render target back into the surface's guest copy, for locks of rendered images. */
 static void readback(Res *s) {
     const Fmt *f = fmt_info(s->fmt);
+    d3d_stats.readbacks++;
     if (!s->mem) s->mem = galloc(s->size);
     GLuint fb;
     glGenFramebuffers(1, &fb);

@@ -99,6 +99,34 @@ void sub_00495B60(void) {
     MEM8(0x897E3C) = done;
 }
 
+/* The frame interval (0x5F15E0): once a frame, the game sets how many 1/60 s ticks a frame lasts, 1 (60 FPS) or
+ * 2 (30 FPS), from the ticks the frame wait (0x41B2C0) saw pass (0x72C7F4) and the ticks it waited for
+ * (0x72C7F8, stored minus one). As shipped, one late frame dropped the game to 30 FPS for a second, so it kept
+ * falling back to 30; patch_exe.py stores plus one there instead (FusionFix), which keeps 60 but never goes to
+ * 30, so a scene the console can't draw in 16.7 ms (the flashlight's shadows) ran at 30 frames with one tick
+ * each: the game at half speed. Here the interval goes to the ticks a frame takes only when frames are late
+ * most of the time (8 of the last 12), and back to one tick after 30 frames in a row on time. */
+extern void sub_005F15E0_gen(void);
+void sub_005F15E0(void) {
+    static uint8_t late_hist[12];
+    static int hist_i, late_n, on_time_run;
+    const uint32_t waited_at = 0x72C7F8u;
+    int32_t cur = (int32_t)MEM32(0xBCC630u), elapsed = (int32_t)MEM32(0x72C7F4u);
+    int32_t stored = (int32_t)MEM32(waited_at), waited = stored - 1;  /* the patched code stores waited + 1 */
+    int late = elapsed - waited >= 1;  /* a tick went by while the frame was still being made */
+    late_n += late - late_hist[hist_i];
+    late_hist[hist_i] = (uint8_t)late;
+    hist_i = (hist_i + 1) % 12;
+    on_time_run = late ? 0 : on_time_run + 1;
+    if (cur <= 1) {
+        if (late_n >= 8) MEM32(waited_at) = (uint32_t)(waited - 1);  /* as shipped: the interval follows the frame */
+    } else if (on_time_run < 30) {
+        MEM32(waited_at) = (uint32_t)(elapsed - cur);  /* keep the interval it has */
+    }
+    sub_005F15E0_gen();
+    MEM32(waited_at) = (uint32_t)stored;
+}
+
 /* Called once after sh3.exe is loaded: the variables tools/patch_exe.py points code at. */
 void game_init(void) {
     host_arena_commit(0x0EC00000u, 0x1000);
@@ -121,6 +149,7 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x00682BA0u: return sub_00682BA0;
     case 0x00401ED8u: return sub_00401ED8;
     case 0x00495B60u: return sub_00495B60;
+    case 0x005F15E0u: return sub_005F15E0;
     }
     return NULL;
 }

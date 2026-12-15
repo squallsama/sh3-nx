@@ -554,6 +554,7 @@ static Prog *build(const Key *k) {
 
     GLuint vs = compile(GL_VERTEX_SHADER, v.s), fs = compile(GL_FRAGMENT_SHADER, f.s);
     GLuint id = glCreateProgram();
+    d3d_stats.programs++;
     glAttachShader(id, vs);
     glAttachShader(id, fs);
     glLinkProgram(id);

@@ -126,6 +126,7 @@ METHOD(d3d_GetAdapterMonitor, 2) { return 1; }
 
 static uint32_t device_vtable(void);
 static void device_reset(uint32_t pp);
+D3dStats d3d_stats;
 
 /* The GL context, made by the launcher or the first CreateDevice. */
 void gl_context_open(void) {
@@ -387,7 +388,33 @@ METHOD(dev_Present, 5) {
         free(px);
     }
     if (rt_show_fps) fps_draw(ww, wh);
+    static Uint64 st_prev, st_swap, st_frame, st_worst;
+    static int st_frames;
+    Uint64 st_t0 = SDL_GetPerformanceCounter();
     SDL_GL_SwapWindow(rt_window);
+    {
+        Uint64 st_t1 = SDL_GetPerformanceCounter(), hz = SDL_GetPerformanceFrequency();
+        st_swap += st_t1 - st_t0;
+        if (st_prev) {
+            st_frame += st_t1 - st_prev;
+            if (st_t1 - st_prev > st_worst) st_worst = st_t1 - st_prev;
+        }
+        st_prev = st_t1;
+        if (++st_frames == 60) {
+            const D3dStats *d = &d3d_stats;
+            rt_log("perf: %.1f ms/frame (worst %.1f), swap wait %.1f ms, UP draws %.2f ms; interval %u; per frame: %u draws, %u UP draws %llu KB, "
+                   "%u VB uploads %llu KB, %u texture uploads %llu KB, %u readbacks, %u new programs",
+                   st_frame * 1000.0 / hz / 59, st_worst * 1000.0 / hz, st_swap * 1000.0 / hz / 60,
+                   d->up_ticks * 1000.0 / hz / 60, MEM32(0xBCC630u), d->draws / 60,
+                   d->up_draws / 60, (unsigned long long)(d->up_bytes / 60 >> 10), d->vb_uploads / 60,
+                   (unsigned long long)(d->vb_bytes / 60 >> 10), d->tex_uploads / 60,
+                   (unsigned long long)(d->tex_bytes / 60 >> 10), d->readbacks, d->programs);
+            memset(&d3d_stats, 0, sizeof d3d_stats);
+            st_swap = st_frame = st_worst = 0;
+            st_frames = 0;
+            st_prev = 0;
+        }
+    }
     static Uint64 stat_t0;
     static int stat_frames;
     if (getenv("SH3_STATS") && ++stat_frames == 120) {  /* debugging: FPS and guest heap */
@@ -823,6 +850,8 @@ static GLuint gl_buffer(Res *b, GLenum target) {
     if (!b->buf) { glGenBuffers(1, &b->buf); b->dirty = 1; }
     glBindBuffer(target, b->buf);
     if (b->dirty) {
+        d3d_stats.vb_uploads++;
+        d3d_stats.vb_bytes += b->size;
         glBufferData(target, b->size, GPTR(b->mem), GL_DYNAMIC_DRAW);
         b->dirty = 0;
     }
@@ -843,6 +872,7 @@ METHOD(dev_DrawPrimitive, 4) {
     stream_bases(base, bufs);
     draw_setup(base, bufs, 0);
     glDrawArrays(prim_mode(ARG(1)), ARG(2), prim_verts(ARG(1), ARG(3)));
+    d3d_stats.draws++;
     return 0;
 }
 
@@ -857,15 +887,19 @@ METHOD(dev_DrawIndexedPrimitive, 6) {
     int is32 = ib->fmt == FMT_INDEX32;
     glDrawElementsBaseVertex(prim_mode(ARG(1)), prim_verts(ARG(1), ARG(5)), is32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT,
                              (void *)(uintptr_t)(ARG(4) * (is32 ? 4 : 2)), dev->base_vertex);
+    d3d_stats.draws++;
     return 0;
 }
 
 /* The UP draws stream vertices straight from guest memory; D3D8 then unbinds stream 0 and the indices. */
 static void up_upload(uint32_t data, uint32_t bytes) {
+    d3d_stats.up_draws++;
+    d3d_stats.up_bytes += bytes;
     glBindBuffer(GL_ARRAY_BUFFER, dev->stream_buf);
     glBufferData(GL_ARRAY_BUFFER, bytes, GPTR(data), GL_STREAM_DRAW);
 }
 METHOD(dev_DrawPrimitiveUP, 5) {
+    Uint64 t0 = SDL_GetPerformanceCounter();
     uint32_t n = prim_verts(ARG(1), ARG(2)), stride = ARG(4);
     up_upload(ARG(3), n * stride);
     uintptr_t base[16] = {0};
@@ -874,9 +908,11 @@ METHOD(dev_DrawPrimitiveUP, 5) {
     glDrawArrays(prim_mode(ARG(1)), 0, n);
     if (dev->stream[0]) res_release(dev->stream[0]);
     dev->stream[0] = 0;
+    d3d_stats.up_ticks += SDL_GetPerformanceCounter() - t0;
     return 0;
 }
 METHOD(dev_DrawIndexedPrimitiveUP, 9) {
+    Uint64 t0 = SDL_GetPerformanceCounter();
     uint32_t nidx = prim_verts(ARG(1), ARG(4)), isz = ARG(6) == FMT_INDEX32 ? 4 : 2, stride = ARG(8);
     up_upload(ARG(7), (ARG(2) + ARG(3)) * stride);
     uintptr_t base[16] = {0};
@@ -889,6 +925,7 @@ METHOD(dev_DrawIndexedPrimitiveUP, 9) {
     dev->stream[0] = 0;
     if (dev->ib) res_release(dev->ib);
     dev->ib = 0;
+    d3d_stats.up_ticks += SDL_GetPerformanceCounter() - t0;
     return 0;
 }
 

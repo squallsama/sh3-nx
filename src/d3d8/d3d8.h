@@ -37,6 +37,13 @@ typedef struct Res {
     uint32_t pal_idx, pal_ver;   /* P8 textures: the palette their GL copy was expanded with */
 } Res;
 
+/* Work per frame, logged once a second with log=1 (dev_Present): where a slow frame goes. */
+typedef struct D3dStats {
+    uint32_t draws, up_draws, vb_uploads, tex_uploads, readbacks, programs;
+    uint64_t up_bytes, vb_bytes, tex_bytes, up_ticks;
+} D3dStats;
+extern D3dStats d3d_stats;
+
 Res *res_of(uint32_t obj);       /* NULL for a NULL object */
 void res_addref(uint32_t obj);
 void res_release(uint32_t obj);
