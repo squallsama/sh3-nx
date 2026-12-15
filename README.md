@@ -70,6 +70,17 @@ and the Russian New Edition data. The Switch 1 build is not tested in this fork:
 - **Frame rate counter** (`fps=1`), and with `log=1` a line a second with the time the game code, the
   Windows layer and the GPU take.
 - Two hot shadow volume functions run as native code instead of recompiled x87 code.
+- **Text language and voice for Silent Hill 3 New Edition** (Options > Text language and Voice): New Edition
+  installs its variants side by side and switches them by renaming, the game reading only the `.000` archives and
+  `data/sound/demo_rfs/`. The port opens the other variants in their place when they are there: English text
+  (`data/msg/msg.002`) and textures (`bg*`, `chr*`, `pic`, `tex` `.001`), the English voices of 2003
+  (`data/sound/demo_afs/`) or of the 2012 HD Collection (`demo_nfs/`) with their voiced movies. A game without them
+  is unchanged.
+- **Fixes from [Silent Hill 3 PC Fix](https://community.pcgamingwiki.com/files/file/1331-silent-hill-3-pc-fix-by-steam006/)**
+  by Steam006 (2.9.0), done the port's way: the English text fixes (Wish House, typos, a missing line in the
+  sewer), applied only where a file has the original English bytes; the hospital storeroom at the game's own 30 FPS,
+  which its effects and sounds were timed for; finer fog (`fog=`); the Silent Hill 2 easter eggs (`sh2eggs=`); the
+  low health warning as a small cube (`lowhealthcube=`); a sharper status screen.
 
 ## v0.06
 
@@ -182,12 +193,17 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 ## Settings
 
 `sh3.ini`, next to the NRO (every line is optional); the launcher's Options screen sets `resolution`, `cores`,
-`fps`, `rtscale`, `msaa`, `aniso` and `vsync`:
+`lang`, `voice`, `fps`, `rtscale`, `msaa`, `aniso` and `vsync`:
 
 | Setting | Effect |
 | --- | --- |
 | `resolution=auto` | the default: 2560x1440 docked, 1920x1080 in handheld mode. Or a size: `1280x720`, `1920x1080`, `2560x1440`, `3840x2160`, `960x720` or `640x480` for the original 4:3 |
 | `rtscale=auto` | the scene's render targets drawn `2`, `3` or `4` times bigger, or `1` for the original 512x512; `auto` (the default) is x2 at 720p, x3 at 1080p and x4 at 1440p and above |
+| `lang=ru` | `en` for New Edition's English text and textures; `ru` (the default) keeps what is installed |
+| `voice=ru` | `en2003` or `en2012` for New Edition's English voices; `ru` (the default) keeps what is installed |
+| `fog=170` | the fog's complexity as Silent Hill 3 PC Fix sets it (lower is finer); `0` keeps the game's |
+| `sh2eggs=1` | the Silent Hill 2 easter eggs; `0` turns them off |
+| `lowhealthcube=1` | the low health warning as a small cube; `0` keeps the game's icon |
 | `aniso=16` | anisotropic filtering, `16` (the default), `8`, `4` or `0` for off |
 | `msaa=0` | MSAA samples for the back buffer (the interface): `0` (the default), `2`, `4` or `8` |
 | `vsync=0` | the default; `1` waits for the display's refresh |
@@ -273,6 +289,10 @@ Switch too (`log=1`). `tools/fuzz.py` checks the lifter's instruction semantics 
 - **[ouncebrew](https://github.com/ouncebrew)**: kaiHEN, libounce and OunceVK.
 - **[FFmpeg](https://ffmpeg.org)** (devkitPro's switch-ffmpeg): the FMV decoder.
 - **FusionFix** by ThirteenAG: the variable frame time and the logo fix, ported.
+- **[Silent Hill 3 PC Fix](https://community.pcgamingwiki.com/files/file/1331-silent-hill-3-pc-fix-by-steam006/)**
+  by Steam006: the fixes listed in [Switch 2 port](#switch-2-port-v006-switch2), ported.
+- **Silent Hill 3 New Edition** by Cheshire28 and its contributors: the language and voice variants the launcher
+  switches between.
 - **Konami and Team Silent**: creators of Silent Hill 3. This is an unofficial, fan-made port with no affiliation.
 - **[WidescreenFixesPack](https://github.com/ThirteenAG/WidescreenFixesPack)** by ThirteenAG (MIT): the widescreen
   fix.
