@@ -127,7 +127,10 @@ void *host_arena_reserve(void) {
     u64 total = 0, used = 0;
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    rt_log("memory: process total %llu MB, used %llu MB", (unsigned long long)(total >> 20), (unsigned long long)(used >> 20));
+    u64 cores = 0;
+    svcGetInfo(&cores, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+    rt_log("memory: process total %llu MB, used %llu MB; core mask %llx", (unsigned long long)(total >> 20),
+           (unsigned long long)(used >> 20), (unsigned long long)cores);
     if (!window) rt_fatal("cannot allocate the guest window");
     rt_log("guest window: %llu MB of heap at %p", (unsigned long long)(window_size >> 20), (void *)window);
     return window;

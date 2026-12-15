@@ -30,6 +30,7 @@ RECOMP_TLS volatile uint32_t g_icall_trace_idx;
 RECOMP_TLS volatile uint64_t g_icall_count;
 
 int rt_trace;
+int rt_show_fps;  /* fps=1 in sh3.ini: frame rate in the corner (d3d8.c) */
 char rt_game_dir[512] = ".";
 
 #ifdef __SWITCH__
@@ -464,12 +465,16 @@ uint32_t rt_res_w = 1280, rt_res_h = 720;
 static void read_ini(void) {
     FILE *ini = fopen("sh3.ini", "r");
     char line[128];
+#ifdef __SWITCH2__
+    log_on = 0;  /* start-up was logged; from here on only with log=1 */
+#endif
     unsigned a, b, cores = 3;
     while (ini && fgets(line, sizeof line, ini)) {
         if (sscanf(line, " resolution = %ux%u", &a, &b) == 2 && a >= 320 && b >= 240 && a <= 1920 && b <= 1440)
             rt_res_w = a, rt_res_h = b;
         if (sscanf(line, " cores = %u", &a) == 1) cores = a;
         if (sscanf(line, " trace = %u", &a) == 1) rt_trace = a;
+        if (sscanf(line, " fps = %u", &a) == 1) rt_show_fps = a;
 #ifdef __SWITCH__
         if (sscanf(line, " log = %u", &a) == 1) log_on = a;
 #endif

@@ -40,6 +40,7 @@ _Noreturn void rt_fatal(const char *fmt, ...) __attribute__((format(printf, 1, 2
 void rt_dump_thread(void);
 extern int rt_frame;                 /* frames presented so far */
 extern int rt_trace;                 /* SH3_TRACE=1: log every bridged call */
+extern int rt_show_fps;              /* fps=1 in sh3.ini: frame rate counter */
 extern char rt_game_dir[512];        /* folder with sh3.exe and data/ */
 uint32_t galloc(uint32_t size);      /* guest heap, 16-byte aligned, zeroed */
 void gfree(uint32_t va);

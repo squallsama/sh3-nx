@@ -304,6 +304,59 @@ METHOD(dev_SetCursorPosition, 4) { return 0; }
 METHOD(dev_ShowCursor, 2) { return 0; }
 METHOD(dev_Reset, 2) { device_reset(ARG(1)); return 0; }
 
+/* ---- frame rate counter (fps=1 in sh3.ini) ---- */
+static void fps_rect(int x, int y, int w, int h, int wh) {
+    glScissor(x, wh - y - h, w, h);  /* y from the top; GL's window row 0 is the bottom */
+    glClear(GL_COLOR_BUFFER_BIT);
+}
+/* Seven segments per digit: a top, b top right, c bottom right, d bottom, e bottom left, f top left, g middle. */
+static void fps_digit(int d, int x, int y, int u, int wh) {
+    static const uint8_t seg[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    const int w = 4 * u, h = 7 * u, m = seg[d];
+    if (m & 0x01) fps_rect(x, y, w, u, wh);
+    if (m & 0x02) fps_rect(x + w - u, y, u, (h + u) / 2, wh);
+    if (m & 0x04) fps_rect(x + w - u, y + (h - u) / 2, u, (h + u) / 2, wh);
+    if (m & 0x08) fps_rect(x, y + h - u, w, u, wh);
+    if (m & 0x10) fps_rect(x, y + (h - u) / 2, u, (h + u) / 2, wh);
+    if (m & 0x20) fps_rect(x, y, u, (h + u) / 2, wh);
+    if (m & 0x40) fps_rect(x, y + (h - u) / 2, w, u, wh);
+}
+static void fps_draw(int ww, int wh) {
+    static Uint64 t0, last;
+    static int frames, shown, worst_ms, worst_shown;
+    Uint64 now = SDL_GetTicks64();
+    if (last && (int)(now - last) > worst_ms) worst_ms = (int)(now - last);
+    last = now;
+    frames++;
+    if (!t0) t0 = now;
+    if (now - t0 >= 500) {  /* twice a second: the average, and the longest frame of that half second */
+        shown = (int)((frames * 1000 + (now - t0) / 2) / (now - t0));
+        worst_shown = worst_ms;
+        frames = 0;
+        worst_ms = 0;
+        t0 = now;
+    }
+    const int u = wh >= 1000 ? 4 : 3, x0 = 12 * u / 3, y0 = 12 * u / 3;
+    char txt[16];
+    int n = snprintf(txt, sizeof txt, "%d", shown > 999 ? 999 : shown);
+    const int bw = n * 5 * u + 3 * u, bh = 9 * u;
+    glEnable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 1);
+    fps_rect(x0 - u, y0 - u, bw, bh, wh);
+    /* green at 55 and above, yellow from 28, red below; a frame over 50 ms marks the box's lower edge red */
+    if (shown >= 55) glClearColor(0.3f, 1, 0.3f, 1);
+    else if (shown >= 28) glClearColor(1, 0.85f, 0.2f, 1);
+    else glClearColor(1, 0.3f, 0.3f, 1);
+    for (int i = 0; i < n; i++) fps_digit(txt[i] - '0', x0 + i * 5 * u, y0, u, wh);
+    if (worst_shown > 50) {
+        glClearColor(1, 0.2f, 0.2f, 1);
+        fps_rect(x0 - u, y0 - u + bh - u / 2 - 1, bw, u / 2 + 1, wh);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 1);
+    (void)ww;
+}
+
 METHOD(dev_Present, 5) {
     int ww, wh;
     SDL_GL_GetDrawableSize(rt_window, &ww, &wh);
@@ -333,6 +386,7 @@ METHOD(dev_Present, 5) {
         if (f) { fprintf(f, "P6 %u %u 255\n", bb->w, bb->h); fwrite(px, 3, bb->w * bb->h, f); fclose(f); }
         free(px);
     }
+    if (rt_show_fps) fps_draw(ww, wh);
     SDL_GL_SwapWindow(rt_window);
     static Uint64 stat_t0;
     static int stat_frames;
