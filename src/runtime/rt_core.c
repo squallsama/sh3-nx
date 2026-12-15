@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include "host.h"
+#include <SDL2/SDL.h>
 #ifdef __SWITCH__
 #include <switch.h>
 #include <netinet/in.h>  /* __nxlink_host */
@@ -474,7 +475,20 @@ void launcher_run(void);  /* src/d3d8/launcher.c */
 /* sh3.ini in the game folder: resolution=WxH (default 1280x720), cores=1 to keep the guest threads on one
  * core, trace=1 to log every bridged call, log=1 to write sh3.log on the Switch. */
 uint32_t rt_res_w = 1280, rt_res_h = 720;
+int rt_aniso = 16, rt_vsync;
+/* resolution=auto (also when the file has no resolution): on the Switch 2 docked, 2560x1440 drawn and shown
+ * on the TV's picture scaled down, which smooths the edges; handheld, the screen's 1920x1080. */
+static void auto_resolution(void) {
+#ifdef __SWITCH2__
+    int docked = appletGetOperationMode() == AppletOperationMode_Console;
+    rt_res_w = docked ? 2560 : 1920;
+    rt_res_h = docked ? 1440 : 1080;
+#else
+    rt_res_w = 1280, rt_res_h = 720;
+#endif
+}
 static void read_ini(void) {
+    auto_resolution();
     FILE *ini = fopen("sh3.ini", "r");
     char line[128];
 #ifdef __SWITCH2__
@@ -482,8 +496,12 @@ static void read_ini(void) {
 #endif
     unsigned a, b, cores = 3;
     while (ini && fgets(line, sizeof line, ini)) {
-        if (sscanf(line, " resolution = %ux%u", &a, &b) == 2 && a >= 320 && b >= 240 && a <= 1920 && b <= 1440)
+        if (sscanf(line, " resolution = %ux%u", &a, &b) == 2 && a >= 320 && b >= 240 && a <= 3840 && b <= 2160)
             rt_res_w = a, rt_res_h = b;
+        char res[16];
+        if (sscanf(line, " resolution = %15s", res) == 1 && !strcmp(res, "auto")) auto_resolution();
+        if (sscanf(line, " aniso = %u", &a) == 1) rt_aniso = a > 16 ? 16 : (int)a;
+        if (sscanf(line, " vsync = %u", &a) == 1) rt_vsync = a != 0;
         if (sscanf(line, " cores = %u", &a) == 1) cores = a;
         if (sscanf(line, " trace = %u", &a) == 1) rt_trace = a;
         if (sscanf(line, " fps = %u", &a) == 1) rt_show_fps = a;
@@ -495,11 +513,16 @@ static void read_ini(void) {
     }
     if (ini) fclose(ini);
     host_use_single_core(cores >= 3 ? -1 : 0);
+    rt_log("settings: %ux%u, anisotropic %d, vsync %d, frame rate %s", rt_res_w, rt_res_h, rt_aniso, rt_vsync,
+           rt_variable_fps ? "variable" : "native");
 }
 
 /* Once the launcher is done (src/d3d8/launcher.c): its settings, the exe and the game's own setup. */
 void rt_game_setup(void) {
     read_ini();
+    /* Without the display's sync the game's own timer (or Present's cap) paces the frames: with both, a frame
+     * that ended just after a refresh waited a whole one more, which showed as 58/60 in the cutscenes. */
+    SDL_GL_SetSwapInterval(rt_vsync);
     load_exe("sh3.exe");
     game_init();
     if (cover_from >= 0) cover = calloc((g_xbox_code_hi - g_xbox_code_lo) / 8 + 1, 1);

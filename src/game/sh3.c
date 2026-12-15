@@ -2,6 +2,7 @@
  * recompiler (--exclude-manual), which then leaves these functions out of src/recomp/gen. */
 #include "../runtime/rt.h"
 #include "../runtime/host.h"
+#include <math.h>
 
 /* The static CRT's memcpy (memmove semantics) and its second copy: their jump tables sit past the end
  * the disassembler finds and are indexed backwards, so the lifted copies cannot follow them. */
@@ -19,6 +20,7 @@ void sub_0066F9C0(void) { crt_memmove(); }
  * whatever disp.ini or the options ask for. 0x72C780/84 is the mode the game wants, 0x72C788/8C the one it
  * lays the 2D out in; both feed D3DPRESENT_PARAMETERS at 0x72C664. */
 extern uint32_t rt_res_w, rt_res_h;
+extern float rt_logo_left_x;  /* d3d8.c: the x put in place of patch_exe.py's LOGO_LEFT_MARK */
 static void force_mode(void) {
     MEM32(0x72C780) = MEM32(0x72C788) = rt_res_w;
     MEM32(0x72C784) = MEM32(0x72C78C) = rt_res_h;
@@ -200,10 +202,70 @@ void sub_00404B40(void) {
     sub_00404B40_gen();
 }
 
+/* ---- the flashlight's shadow volumes, native ----
+ * The volumes are built on the CPU every frame (0x48E140 and its kin), through two small functions called
+ * millions of times a minute; lifted, their x87 code runs through the emulated register stack. These are the same
+ * computations in plain float arithmetic: each x87 operation rounded to float (the game runs the FPU at 24 bits),
+ * without fused multiply-adds. */
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+static inline float *gvec(uint32_t va) { return (float *)GPTR(va); }
+
+/* int add_quad(const float *a, *b, *c, *d) (0x48C4E0): the triangles a b c and a c d onto the vertex buffer
+ * at [0xB5445C], counted in 0xB544A0; full at 0x8000 / 2 vertices. */
+void sub_0048C4E0(void) {
+    uint32_t n = MEM32(0xB544A0u), dst = MEM32(0xB5445Cu);
+    if ((int32_t)((n * 3 + 3) * 2) > 0x8000) {
+        g_eax = dst;
+        g_esp += 4;  /* ret: cdecl */
+        return;
+    }
+    const uint32_t src[6] = {ARG(0), ARG(1), ARG(2), ARG(0), ARG(2), ARG(3)};
+    for (int i = 0; i < 6; i++) memcpy(GPTR(dst + 12 * i), GPTR(src[i]), 12);
+    MEM32(0xB5445Cu) = dst + 72;
+    MEM32(0xB544A0u) = n + 1;
+    g_eax = n + 1;
+    g_esp += 4;
+}
+
+/* int extrude(float *out, const float *p0, const float *p1) (0x48C290): where the edge p0 -> p1 meets the far
+ * plane z = K (returns 1), or p1 moved along the edge by a set length (returns 0 when K < p1.z, else 2). */
+void sub_0048C290(void) {
+    float *out = gvec(ARG(0));
+    const float *p0 = gvec(ARG(1)), *p1 = gvec(ARG(2));
+    const float K = MEMF(0x72C26Cu) * MEMF(0x6909F4u), zero = MEMF(0x68A868u);
+    const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+    const float t = MEMF(0x68EBACu) * dz;
+    if (dz < zero && p1[2] > K && (fabsf(dx) < t || fabsf(dy) < t)) {
+        const float r = MEMF(0x68A754u) / dz;
+        const float kz0 = K - p0[2], z1k = p1[2] - K;
+        const float x = kz0 * p1[0] + z1k * p0[0];
+        const float y = z1k * p0[1] + kz0 * p1[1];
+        out[0] = x * r;
+        out[1] = y * r;
+        out[2] = K;
+        g_eax = 1;
+    } else {
+        const float len = sqrtf((dy * dy + dx * dx) + dz * dz);
+        const float s = len == zero ? MEMF(0x68A754u) : MEMF(0x690010u) / len;
+        out[0] = dx * s + p1[0];
+        out[1] = dy * s + p1[1];
+        out[2] = s * dz + p1[2];
+        g_eax = (K < p1[2] || K != K || p1[2] != p1[2]) ? 0 : 2;
+    }
+    g_esp += 4;
+}
+#pragma GCC pop_options
+
 /* Called once after sh3.exe is loaded: the variables tools/patch_exe.py points code at. */
 void game_init(void) {
     host_arena_commit(0x0EC00000u, 0x1000);
     MEMF(0x0EC00000u) = ws_aspect() > 1.5 ? 0.0f : 0.5f;  /* cutscene borders: none on a wide screen */
+    /* logos and credits pictures (patch_exe.py): the left edge of the 4:3 area, which the right edge is
+     * the target's width minus; on a 4:3 screen 0.5, as the game had */
+    double inset = (rt_res_w - rt_res_h * 4.0 / 3.0) / 2;
+    MEMF(0x0EC00004u) = inset > 0.5 ? (float)inset : 0.5f;
+    rt_logo_left_x = inset > 0.5 ? (float)(inset - 0.5) : -0.5f;
     memcpy(GPTR(0x7214E4), pad_defaults, sizeof pad_defaults);
 }
 
@@ -225,6 +287,8 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x005F15E0u: return sub_005F15E0;
     case 0x0041B2C0u: return sub_0041B2C0;
     case 0x00404B40u: return sub_00404B40;
+    case 0x0048C4E0u: return sub_0048C4E0;
+    case 0x0048C290u: return sub_0048C290;
     case 0x0060DA50u: return sub_0060DA50;
     }
     return NULL;

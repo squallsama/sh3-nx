@@ -11,6 +11,8 @@ BASE = 0x400000
 ZERO = 0x68A868        # a 0.0f constant in .rdata
 V_BORDER = 0x0EC00000  # sh3.c game_init: the cutscene borders' half height, 0 on a wide screen
 CAVE_HEALTH = 0x401ED8  # nop padding after a ret; sh3.c defines sub_00401ED8
+LOGO_INSET = 0x0EC00004  # sh3.c game_init: the 4:3 area's left edge in pixels (0.5 on a 4:3 screen)
+LOGO_LEFT_MARK = 0xBF00A5A5  # -0.5025f: a left x d3d8.c replaces by the 4:3 area's left edge (up_upload)
 
 
 def p32(v):
@@ -35,6 +37,16 @@ PATCHES = [
     # From ThirteenAG's SilentHill3.FusionFix (System.ixx): the frame pacing counted a frame late (dec edx where
     # inc edx belongs) and kept falling back from 60 to 30 FPS in gameplay.
     (0x41B5D1, b'\x4a', b'\x42', 'frame pacing: steady 60 FPS'),
+    # From FusionFix (Widescreen.ixx): the logos and the credits pictures in the 4:3 area, not stretched over the
+    # screen. Their right edge (the target's width minus 0.5) subtracts the inset instead; their left x (-0.5) is a
+    # mark the draw path turns into the inset (a value that can't be computed into the immediate before the
+    # resolution is known).
+    (0x5D7416, p32(0x68A8F0), p32(LOGO_INSET), 'logos: right edge'),
+    (0x5D744A, p32(0xBF000000), p32(LOGO_LEFT_MARK), 'logos: left edge, top'),
+    (0x5D74B0, p32(0xBF000000), p32(LOGO_LEFT_MARK), 'logos: left edge, bottom'),
+    (0x59BE15, p32(0x68A8F0), p32(LOGO_INSET), 'credits: right edge'),
+    (0x59BE49, p32(0xBF000000), p32(LOGO_LEFT_MARK), 'credits: left edge, top'),
+    (0x59BEAF, p32(0xBF000000), p32(LOGO_LEFT_MARK), 'credits: left edge, bottom'),
 ]
 
 

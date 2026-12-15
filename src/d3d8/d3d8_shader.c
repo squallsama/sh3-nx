@@ -772,6 +772,8 @@ static GLuint sampler_for(GLint ws, GLint wt, GLint wr, GLint mag, GLint min, ui
     glSamplerParameteri(c->id, GL_TEXTURE_WRAP_R, wr);
     glSamplerParameteri(c->id, GL_TEXTURE_MAG_FILTER, mag);
     glSamplerParameteri(c->id, GL_TEXTURE_MIN_FILTER, min);
+    if (rt_aniso > 1 && min != GL_NEAREST && min != GL_NEAREST_MIPMAP_NEAREST)  /* aniso= in sh3.ini */
+        glSamplerParameterf(c->id, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY */, (float)rt_aniso);
     float bc[4] = {(border >> 16 & 255) / 255.f, (border >> 8 & 255) / 255.f, (border & 255) / 255.f, (border >> 24) / 255.f};
     glSamplerParameterfv(c->id, GL_TEXTURE_BORDER_COLOR, bc);
     for (int st = 0; st < 8; st++) if (stage_sampler[st] == c->id) stage_sampler[st] = 0;

@@ -59,6 +59,8 @@ void rt_dump_thread(void);
 extern int rt_frame;                 /* frames presented so far */
 extern int rt_trace;                 /* SH3_TRACE=1: log every bridged call */
 extern int rt_show_fps;
+extern int rt_aniso;                 /* aniso= in sh3.ini: anisotropic filtering, 0 off (d3d8_shader.c) */
+extern int rt_vsync;                 /* vsync= in sh3.ini: 0 (default) lets the game's own timer pace */
 extern int rt_variable_fps;          /* framerate= in sh3.ini: 1 variable (default), 0 the game's own ticks */
 extern int rt_frame_variable;        /* this frame skipped the game's wait: Present paces it (sh3.c, d3d8.c) */              /* fps=1 in sh3.ini: frame rate counter */
 extern char rt_game_dir[512];        /* folder with sh3.exe and data/ */

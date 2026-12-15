@@ -1010,6 +1010,14 @@ METHOD(dev_DrawIndexedPrimitive, 6) {
 }
 
 /* The UP draws stream vertices straight from guest memory; D3D8 then unbinds stream 0 and the indices. */
+/* The logos' and credits' left x (patch_exe.py LOGO_LEFT_MARK) on screen-space vertices: the 4:3 area's left
+ * edge (sh3.c game_init). */
+float rt_logo_left_x = -0.5f;
+static void mark_logo_left(uint32_t data, uint32_t n, uint32_t stride) {
+    if (dev->vs >= 0xF0000000u || (dev->vs & 0xE) != 4 || stride < 16) return;  /* FVF XYZRHW only */
+    for (uint32_t i = 0; i < n; i++)
+        if (MEM32(data + i * stride) == 0xBF00A5A5u) MEMF(data + i * stride) = rt_logo_left_x;
+}
 static void up_upload(uint32_t data, uint32_t bytes) {
     d3d_stats.up_draws++;
     d3d_stats.up_bytes += bytes;
@@ -1031,6 +1039,7 @@ static void up_upload(uint32_t data, uint32_t bytes) {
 METHOD(dev_DrawPrimitiveUP, 5) {
     Uint64 t0 = SDL_GetPerformanceCounter();
     uint32_t n = prim_verts(ARG(1), ARG(2)), stride = ARG(4);
+    if (n <= 64) mark_logo_left(ARG(3), n, stride);
     up_upload(ARG(3), n * stride);
     uintptr_t base[16] = {0};
     GLuint bufs[16] = {dev->stream_buf};
