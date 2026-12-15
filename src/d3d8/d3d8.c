@@ -533,16 +533,47 @@ static void fsig_add(const char *fmt, ...) {
     fsig_n += vsnprintf(fsig + fsig_n, sizeof fsig - fsig_n, fmt, ap);
     va_end(ap);
 }
-static void fsig_quad(uint32_t data, uint32_t n, uint32_t stride) {
-    if (dev->rt == dev->backbuffer || fsig_pass_draws++ >= 3) return;
-    if (dev->vs >= 0xF0000000u || (dev->vs & 0xE) != 4 || n < 2 || stride < 24) { fsig_add(" draw"); return; }
-    uint32_t t = 16 + (dev->vs & 0x40 ? 4 : 0) + (dev->vs & 0x80 ? 4 : 0);
-    uint32_t a = data, b = data + (n - 1) * stride;
-    Res *tx = res_of(dev->tex[0]);
-    fsig_add(" quad[%.2f,%.2f uv %.4f,%.4f .. %.2f,%.2f uv %.4f,%.4f tex %ux%u]", MEMF(a), MEMF(a + 4),
-             t + 8 <= stride ? MEMF(a + t) : -1.f, t + 8 <= stride ? MEMF(a + t + 4) : -1.f, MEMF(b), MEMF(b + 4),
-             t + 8 <= stride ? MEMF(b + t) : -1.f, t + 8 <= stride ? MEMF(b + t + 4) : -1.f, tx ? tx->w : 0, tx ? tx->h : 0);
+/* A draw into a render target that samples another target (the effect passes): where its first and last vertex
+ * land (NDC, also for transformed geometry through world * view * projection), their stage 0 coordinates, the
+ * texture's size and scale, its min/mag filter, and the texture transform's flags and translation. */
+static void fsig_vertex(uint32_t v, float *ndc, float *uv) {
+    const uint32_t fvf = dev->vs;
+    float x = MEMF(v), y = MEMF(v + 4), z = MEMF(v + 8);
+    uint32_t off;
+    if ((fvf & 0xE) == 4) {  /* XYZRHW: pixels */
+        ndc[0] = (x - dev->vp_x) / dev->vp_w * 2 - 1;
+        ndc[1] = 1 - (y - dev->vp_y) / dev->vp_h * 2;
+        off = 16;
+    } else {
+        float t[4], wv[16], m[16];
+        extern void d3d_mat_mul(float *r, const float *a, const float *b);
+        d3d_mat_mul(wv, dev->world[0], dev->view);
+        d3d_mat_mul(m, wv, dev->proj);
+        for (int c = 0; c < 4; c++) t[c] = x * m[c] + y * m[4 + c] + z * m[8 + c] + m[12 + c];
+        ndc[0] = t[3] ? t[0] / t[3] : 0;
+        ndc[1] = t[3] ? t[1] / t[3] : 0;
+        off = 12 + ((fvf & 0xE) >= 6 ? ((fvf & 0xE) - 4) / 2 * 4 : 0);  /* blend weights */
+        if (fvf & 0x10) off += 12;  /* normal */
+    }
+    if (fvf & 0x40) off += 4;
+    if (fvf & 0x80) off += 4;
+    uv[0] = MEMF(v + off);
+    uv[1] = MEMF(v + off + 4);
 }
+static void fsig_draw(uint32_t data, uint32_t n, uint32_t stride) {
+    Res *tx = res_of(dev->tex[0]);
+    if (!tx || !tx->is_rt || dev->rt == dev->backbuffer) { fsig_pass_draws++; return; }
+    if (fsig_pass_draws++ >= 4) return;
+    if (dev->vs >= 0xF0000000u || !data || n < 2) { fsig_add(" draw[shader or no data, tex %ux%u]", tx->w, tx->h); return; }
+    float n0[2], u0[2], n1[2], u1[2];
+    fsig_vertex(data, n0, u0);
+    fsig_vertex(data + (n - 1) * stride, n1, u1);
+    fsig_add(" %s[%.4f,%.4f uv %.4f,%.4f .. %.4f,%.4f uv %.4f,%.4f tex %ux%u x%d filt %u/%u ttf %u t %.5f,%.5f]",
+             (dev->vs & 0xE) == 4 ? "quad" : "geo", n0[0], n0[1], u0[0], u0[1], n1[0], n1[1], u1[0], u1[1], tx->w, tx->h,
+             tx->scale > 1 ? tx->scale : 1, dev->tss[0][17], dev->tss[0][16], dev->tss[0][24], dev->texm[0][8], dev->texm[0][9]);
+}
+static void fsig_quad(uint32_t data, uint32_t n, uint32_t stride) { fsig_draw(data, n, stride); }
+
 static void fsig_frame_end(void) {
     if (strcmp(fsig, fsig_last) && fsig_logged < 400) {
         rt_log("frame %d:%s", rt_frame, fsig);
@@ -1072,6 +1103,10 @@ static void stream_bases(uintptr_t *base, GLuint *bufs) {
 }
 
 METHOD(dev_DrawPrimitive, 4) {
+    {
+        Res *vb = res_of(dev->stream[0]);
+        fsig_draw(vb && vb->mem ? vb->mem + ARG(2) * dev->stride[0] : 0, prim_verts(ARG(1), ARG(3)), dev->stride[0]);
+    }
     uintptr_t base[16];
     GLuint bufs[16];
     stream_bases(base, bufs);
@@ -1082,6 +1117,10 @@ METHOD(dev_DrawPrimitive, 4) {
 }
 
 METHOD(dev_DrawIndexedPrimitive, 6) {
+    {
+        Res *vb = res_of(dev->stream[0]);
+        fsig_draw(vb && vb->mem ? vb->mem + (dev->base_vertex + ARG(2)) * dev->stride[0] : 0, ARG(3), dev->stride[0]);
+    }
     Res *ib = res_of(dev->ib);
     if (!ib) return D3DERR_INVALIDCALL;
     uintptr_t base[16];

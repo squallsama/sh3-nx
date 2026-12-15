@@ -928,3 +928,5 @@ void shader_bind_for_draw(int rhw, uint32_t vs, const int *present) {
         }
     }
 }
+
+void d3d_mat_mul(float *r, const float *a, const float *b) { mat_mul(r, a, b); }  /* for d3d8.c's frame log */
