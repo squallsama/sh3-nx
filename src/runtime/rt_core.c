@@ -1,6 +1,7 @@
 /* Guest memory, the exe loader, the guest heap and call dispatch. */
 #include "rt.h"
 #include <stdarg.h>
+#include <strings.h>
 #include <pthread.h>
 #include <unistd.h>
 #include "host.h"
@@ -501,6 +502,12 @@ static void read_ini(void) {
         char res[16];
         if (sscanf(line, " resolution = %15s", res) == 1 && !strcmp(res, "auto")) auto_resolution();
         if (sscanf(line, " aniso = %u", &a) == 1) rt_aniso = a > 16 ? 16 : (int)a;
+        {
+            char w[16];
+            extern int rt_lang_en, rt_voice;  /* kernel32.c */
+            if (sscanf(line, " lang = %15s", w) == 1) rt_lang_en = !strcasecmp(w, "en");
+            if (sscanf(line, " voice = %15s", w) == 1) rt_voice = !strcasecmp(w, "en2003") ? 1 : !strcasecmp(w, "en2012") ? 2 : 0;
+        }
         if (sscanf(line, " msaa = %u", &a) == 1) rt_msaa = a > 8 ? 8 : (int)a;
         if (sscanf(line, " rtscale = %u", &a) == 1) rt_scene_scale = a > 4 ? 4 : (int)a;  /* "auto" leaves 0 */
         if (sscanf(line, " vsync = %u", &a) == 1) rt_vsync = a != 0;
@@ -517,6 +524,11 @@ static void read_ini(void) {
     host_use_single_core(cores >= 3 ? -1 : 0);
     rt_log("settings: %ux%u, render targets x%d (0 auto), msaa %d, anisotropic %d, vsync %d, frame rate %s", rt_res_w, rt_res_h, rt_scene_scale, rt_msaa, rt_aniso, rt_vsync,
            rt_variable_fps ? "variable" : "native");
+    {
+        extern int rt_lang_en, rt_voice;
+        static const char *voices[] = {"Russian (as installed)", "English 2003", "English 2012"};
+        rt_log("settings: text %s, voice %s", rt_lang_en ? "English" : "Russian (as installed)", voices[rt_voice]);
+    }
 }
 
 /* Once the launcher is done (src/d3d8/launcher.c): its settings, the exe and the game's own setup. */

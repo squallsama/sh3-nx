@@ -180,6 +180,8 @@ typedef struct {
 static Opt opts[] = {
     {"Resolution", "resolution", {"auto", "1280x720", "1920x1080", "2560x1440", "3840x2160", "960x720", "640x480"},
      {"Auto", "720p", "1080p", "1440p", "4K", "4:3 (960x720)", "4:3 (640x480)"}},
+    {"Text language", "lang", {"ru", "en"}, {"Russian (NE)", "English"}},
+    {"Voice", "voice", {"ru", "en2003", "en2012"}, {"Russian (NE)", "English 2003", "English 2012 (HD)"}},
     {"Game threads", "cores", {"3", "1"}, {"Three cores", "One core"}},
     {"Frame rate counter", "fps", {"0", "1"}, {"Off", "On"}},
     {"Scene resolution", "rtscale", {"auto", "4", "3", "2", "1"}, {"Auto", "x4 (2048)", "x3 (1536)", "x2 (1024)", "Original (512)"}},
@@ -321,8 +323,9 @@ static void draw_menu(int sel) {
 static void draw_options(int sel) {
     for (int i = 0; i < CW * CH; i++) canvas[i] = C_BG;
     text_c(110, 56, C_TEXT, "Options");
+    const int step = N_OPTS + 1 > 9 ? 46 : 56, top = N_OPTS + 1 > 9 ? 165 : 190;  /* the rows fit above the hint */
     for (int i = 0; i <= N_OPTS; i++) {
-        int y = 190 + i * 56;
+        int y = top + i * step;
         uint32_t c = i == sel ? C_SEL : C_TEXT;
         if (i == N_OPTS) { text_c(y + 20, 36, c, "Back"); break; }
         text(140, y, 36, c, opts[i].label);

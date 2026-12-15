@@ -31,7 +31,53 @@ static int match_ci(const char *dir, const char *name, char *out, size_t n) {
     return found;
 }
 
+static const char *rt_path_raw(const char *guest, char *out, size_t n);
+
+/* ---- Silent Hill 3 New Edition's languages and voices (lang= and voice= in sh3.ini) ----
+ * New Edition installs its variants side by side and switches them by renaming; the game only reads the .000
+ * files and data/sound/demo_rfs/. Russian is what it installs as those. Here the other variants are opened in
+ * their place when they exist (a game without them is unchanged):
+ *   lang=en     data/msg.000 -> data/msg/msg.002 (the original English text and fonts), and the texture archives
+ *               data/bg*, chr*, pic, tex .000 -> .001 (the original English textures);
+ *   voice=en2003 / en2012   data/sound/demo_rfs/ -> demo_afs/ (2003) or demo_nfs/ (the 2012 HD Collection), and the
+ *               voiced movies henshin, huxx, muxx .000 -> .001, ed_u .000 -> .001 (2003) or .002 (2012). */
+int rt_lang_en, rt_voice;
+static int is_texture_archive(const char *name, size_t len) {
+    return (len > 2 && !strncasecmp(name, "bg", 2)) || (len > 3 && !strncasecmp(name, "chr", 3)) ||
+           (len == 3 && (!strncasecmp(name, "pic", 3) || !strncasecmp(name, "tex", 3)));
+}
+static void variant_path(char *out, size_t n) {
+    if (!rt_lang_en && !rt_voice) return;
+    char alt[512] = "";
+    size_t len = strlen(out);
+    if (rt_lang_en && !strcasecmp(out, "data/msg.000")) snprintf(alt, sizeof alt, "data/msg/msg.002");
+    else if (rt_lang_en && len > 9 && !strncasecmp(out, "data/", 5) && !strchr(out + 5, '/') &&
+             !strcasecmp(out + len - 4, ".000") && is_texture_archive(out + 5, len - 9))
+        snprintf(alt, sizeof alt, "%.*s.001", (int)(len - 4), out);
+    else if (rt_voice && !strncasecmp(out, "data/sound/demo_rfs/", 20))
+        snprintf(alt, sizeof alt, "data/sound/demo_%s/%s", rt_voice == 2 ? "nfs" : "afs", out + 20);
+    else if (rt_voice && !strncasecmp(out, "data/movie/", 11) && len > 15 && !strcasecmp(out + len - 4, ".000")) {
+        const char *m = out + 11;
+        if (!strncasecmp(m, "henshin.", 8) || !strncasecmp(m, "huxx.", 5) || !strncasecmp(m, "muxx.", 5))
+            snprintf(alt, sizeof alt, "%.*s.001", (int)(len - 4), out);
+        else if (!strncasecmp(m, "ed_u.", 5))
+            snprintf(alt, sizeof alt, "%.*s.%s", (int)(len - 4), out, rt_voice == 2 ? "002" : "001");
+    }
+    struct stat st;
+    if (alt[0] && stat(alt, &st) == 0) {
+        static int logged;
+        if (logged++ < 40) rt_log("variant: %s -> %s", out, alt);
+        snprintf(out, n, "%s", alt);
+    }
+}
+
 const char *rt_path(const char *guest, char *out, size_t n) {
+    rt_path_raw(guest, out, n);
+    variant_path(out, n);
+    return out;
+}
+
+static const char *rt_path_raw(const char *guest, char *out, size_t n) {
     char tmp[512];
     snprintf(tmp, sizeof tmp, "%s", guest);
     for (char *c = tmp; *c; c++) if (*c == '\\') *c = '/';
