@@ -59,7 +59,9 @@ void sub_00682BA0(void) {
     int32_t x = (int32_t)ARG(0);
     int full = 0;
     for (size_t i = 0; i < sizeof full_width_calls / sizeof *full_width_calls; i++) full |= from == full_width_calls[i];
-    double w = (int32_t)guest_call(0x402BA0, 0, NULL, 0);  /* the target's width */
+    /* the target's width: 0x402BA0 returns 0x72BFD0 when 0x72BFD8 is set (read here without a guest call,
+     * which this function makes hundreds of times a frame), else asks 0x416900 */
+    double w = (int32_t)(MEM32(0x72BFD8) ? MEM32(0x72BFD0) : guest_call(0x402BA0, 0, NULL, 0));
     double left = full ? 256.0 : 192.0 * ws_aspect(), scale = full ? 1.0 / 512 : 1.0 / (384.0 * ws_aspect());
     rt_fpush(w * (x * MEMF(0x68E6E0) - MEMF(0x68E6DC) + left) * scale);
     g_esp += 4;  /* ret: cdecl */

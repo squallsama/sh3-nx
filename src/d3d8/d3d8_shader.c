@@ -328,13 +328,24 @@ typedef struct {
     uint8_t alphatest, alphafunc, fogmode, fogtable, specenable, fogenable;
 } Key;
 
+/* The values a program was last given, so a draw uploads only the uniforms that changed (each upload is a
+ * driver call, and the draw path is the port's biggest cost per frame). */
+typedef struct ProgVals {
+    uint64_t valid;  /* one bit per uniform below that holds a value */
+    float halfpix[2], vp[4], c[96][4], pc[8][4], wvp[16], wv[16], viewproj[16], world[64], normalm[9], texm[128];
+    float mat[16], power, amb[4], ltcol[32], ltspec[32], ltamb[32], ltpos[32], ltdir[32], ltatt[32], ltspot[32];
+    float tfactor[4], fogcolor[4], fogparams[4], alpharef;
+} ProgVals;
 typedef struct Prog {
     Key key;
     GLuint id;
     GLint c, pc, wvp, wv, normalm, proj, texm, mat, amb, lt, ltcol, ltpos, ltdir, ltatt, ltspot, world;
     GLint vp, halfpix, tfactor, fogcolor, fogparams, alpharef, viewproj, bumpenv;
+    GLint power, ltspec, ltamb;
+    ProgVals *vals;
     struct Prog *next;
 } Prog;
+static GLuint cur_prog;  /* the program bound with glUseProgram */
 static Prog *progs[4096];
 
 static uint32_t key_hash(const Key *k) {
@@ -574,6 +585,7 @@ static Prog *build(const Key *k) {
     p->key = *k;
     p->id = id;
     glUseProgram(id);
+    cur_prog = id;
     for (int s = 0; s < 8; s++) {
         char n[8];
         snprintf(n, sizeof n, "s%d", s);
@@ -585,7 +597,9 @@ static Prog *build(const Key *k) {
     U(ltdir, "uLtDir"); U(ltatt, "uLtAtt"); U(ltspot, "uLtSpot"); U(world, "uWorld"); U(viewproj, "uViewProj");
     U(vp, "uVp"); U(halfpix, "uHalfPix"); U(tfactor, "uTFactor"); U(fogcolor, "uFogColor");
     U(fogparams, "uFogParams"); U(alpharef, "uAlphaRef");
+    U(power, "uPower"); U(ltspec, "uLtSpecular"); U(ltamb, "uLtAmbient");
 #undef U
+    p->vals = calloc(1, sizeof *p->vals);
     return p;
 }
 
@@ -727,6 +741,43 @@ static void normal_matrix(float *out, const float *m) {
 static void color4(float *o, uint32_t c) { o[0] = (c >> 16 & 255) / 255.f; o[1] = (c >> 8 & 255) / 255.f; o[2] = (c & 255) / 255.f; o[3] = (c >> 24) / 255.f; }
 static float rsf(uint32_t i) { float f; memcpy(&f, &dev->rs[i], 4); return f; }
 
+/* Uniform uploads that skip a value the program already has (bit: its ProgVals bit). */
+static int uni_same(ProgVals *pv, int bit, float *cache, const float *v, size_t n) {
+    if ((pv->valid >> bit & 1) && !memcmp(cache, v, n * sizeof(float))) return 1;
+    memcpy(cache, v, n * sizeof(float));
+    pv->valid |= 1ull << bit;
+    return 0;
+}
+#define UNI4(loc, bit, field, n, v) \
+    do { if ((loc) >= 0 && !uni_same(pv, bit, &pv->field[0], (const float *)(v), 4 * (n))) glUniform4fv(loc, n, (const float *)(v)); } while (0)
+#define UNIM4(loc, bit, field, n, v) \
+    do { if ((loc) >= 0 && !uni_same(pv, bit, &pv->field[0], v, 16 * (n))) glUniformMatrix4fv(loc, n, GL_FALSE, v); } while (0)
+
+/* Sampler objects, one per distinct state, bound to a stage only when its state changes. Changing the parameters
+ * of a bound sampler instead made the driver (Zink) build a new Vulkan sampler on almost every draw. */
+typedef struct { GLint ws, wt, wr, mag, min; uint32_t border; GLuint id; } SamplerState;
+static SamplerState sampler_cache[256];
+static int n_samplers;
+static GLuint stage_sampler[8];
+static GLuint sampler_for(GLint ws, GLint wt, GLint wr, GLint mag, GLint min, uint32_t border) {
+    for (int i = 0; i < n_samplers; i++) {
+        SamplerState *c = &sampler_cache[i];
+        if (c->ws == ws && c->wt == wt && c->wr == wr && c->mag == mag && c->min == min && c->border == border) return c->id;
+    }
+    SamplerState *c = &sampler_cache[n_samplers < 256 ? n_samplers++ : 255];
+    *c = (SamplerState){ws, wt, wr, mag, min, border, 0};
+    glGenSamplers(1, &c->id);
+    glSamplerParameteri(c->id, GL_TEXTURE_WRAP_S, ws);
+    glSamplerParameteri(c->id, GL_TEXTURE_WRAP_T, wt);
+    glSamplerParameteri(c->id, GL_TEXTURE_WRAP_R, wr);
+    glSamplerParameteri(c->id, GL_TEXTURE_MAG_FILTER, mag);
+    glSamplerParameteri(c->id, GL_TEXTURE_MIN_FILTER, min);
+    float bc[4] = {(border >> 16 & 255) / 255.f, (border >> 8 & 255) / 255.f, (border & 255) / 255.f, (border >> 24) / 255.f};
+    glSamplerParameterfv(c->id, GL_TEXTURE_BORDER_COLOR, bc);
+    for (int st = 0; st < 8; st++) if (stage_sampler[st] == c->id) stage_sampler[st] = 0;
+    return c->id;
+}
+
 void shader_bind_for_draw(int rhw, uint32_t vs, const int *present) {
     Key k;
     memset(&k, 0, sizeof k);
@@ -780,36 +831,47 @@ void shader_bind_for_draw(int rhw, uint32_t vs, const int *present) {
 
     progcache_warmup();
     Prog *p = prog_get(&k, 1);
-    glUseProgram(p->id);
+    if (cur_prog != p->id) {
+        glUseProgram(p->id);
+        cur_prog = p->id;
+    }
+    ProgVals *pv = p->vals;
 
-    /* Uniforms */
-    glUniform2f(p->halfpix, 1.0f / dev->vp_w, -1.0f / dev->vp_h);
+    /* Uniforms: only the ones whose value changed since this program last drew. */
+    if (p->halfpix >= 0) {
+        float hp[2] = {1.0f / dev->vp_w, -1.0f / dev->vp_h};
+        if (!uni_same(pv, 0, pv->halfpix, hp, 2)) glUniform2f(p->halfpix, hp[0], hp[1]);
+    }
     float vp[4] = {dev->vp_x, dev->vp_y, dev->vp_w, dev->vp_h};
-    if (p->vp >= 0) glUniform4fv(p->vp, 1, vp);
+    UNI4(p->vp, 1, vp, 1, vp);
     if (p->c >= 0) {
         if (v) for (int i = 0; i < 96; i++) if (v->const_set[i]) memcpy(dev->vsc[i], v->consts[i], 16);
-        glUniform4fv(p->c, 96, &dev->vsc[0][0]);
+        UNI4(p->c, 2, c[0], 96, &dev->vsc[0][0]);
     }
-    if (p->pc >= 0) glUniform4fv(p->pc, 8, &dev->psc[0][0]);
+    UNI4(p->pc, 3, pc[0], 8, &dev->psc[0][0]);
     if (p->wvp >= 0) {
         float wv[16], wvp[16], vpm[16], nm[9];
         mat_mul(wv, dev->world[0], dev->view);
         mat_mul(wvp, wv, dev->proj);
-        mat_mul(vpm, dev->view, dev->proj);
-        glUniformMatrix4fv(p->wvp, 1, GL_FALSE, wvp);
-        if (p->wv >= 0) glUniformMatrix4fv(p->wv, 1, GL_FALSE, wv);
-        if (p->viewproj >= 0) glUniformMatrix4fv(p->viewproj, 1, GL_FALSE, vpm);
-        if (p->world >= 0) glUniformMatrix4fv(p->world, 4, GL_FALSE, &dev->world[0][0]);
-        normal_matrix(nm, wv);
-        if (p->normalm >= 0) glUniformMatrix3fv(p->normalm, 1, GL_FALSE, nm);
+        UNIM4(p->wvp, 4, wvp, 1, wvp);
+        UNIM4(p->wv, 5, wv, 1, wv);
+        if (p->viewproj >= 0) {
+            mat_mul(vpm, dev->view, dev->proj);
+            UNIM4(p->viewproj, 6, viewproj, 1, vpm);
+        }
+        UNIM4(p->world, 7, world, 4, &dev->world[0][0]);
+        if (p->normalm >= 0) {
+            normal_matrix(nm, wv);
+            if (!uni_same(pv, 8, pv->normalm, nm, 9)) glUniformMatrix3fv(p->normalm, 1, GL_FALSE, nm);
+        }
     }
-    if (p->texm >= 0) glUniformMatrix4fv(p->texm, 8, GL_FALSE, &dev->texm[0][0]);
+    UNIM4(p->texm, 9, texm, 8, &dev->texm[0][0]);
     if (p->mat >= 0) {
-        glUniform4fv(p->mat, 4, dev->material);
-        glUniform1f(glGetUniformLocation(p->id, "uPower"), dev->material[16]);
+        UNI4(p->mat, 10, mat, 4, dev->material);
+        if (p->power >= 0 && !uni_same(pv, 11, &pv->power, &dev->material[16], 1)) glUniform1f(p->power, dev->material[16]);
         float amb[4];
         color4(amb, rs[139]);
-        glUniform4fv(p->amb, 1, amb);
+        UNI4(p->amb, 12, amb, 1, amb);
         float dif[8][4], spe[8][4], ambl[8][4], pos[8][4], dir[8][4], att[8][4], spot[8][4];
         for (int i = 0; i < 8; i++) {
             Light *l = &dev->light[i];
@@ -825,41 +887,40 @@ void shader_bind_for_draw(int rhw, uint32_t vs, const int *present) {
             att[i][0] = l->att0; att[i][1] = l->att1; att[i][2] = l->att2; att[i][3] = l->range > 0 ? l->range : 1e30f;
             spot[i][0] = cosf(l->theta / 2); spot[i][1] = cosf(l->phi / 2); spot[i][2] = l->falloff; spot[i][3] = 0;
         }
-        glUniform4fv(p->ltcol, 8, &dif[0][0]);
-        glUniform4fv(glGetUniformLocation(p->id, "uLtSpecular"), 8, &spe[0][0]);
-        glUniform4fv(glGetUniformLocation(p->id, "uLtAmbient"), 8, &ambl[0][0]);
-        glUniform4fv(p->ltpos, 8, &pos[0][0]);
-        glUniform4fv(p->ltdir, 8, &dir[0][0]);
-        glUniform4fv(p->ltatt, 8, &att[0][0]);
-        glUniform4fv(p->ltspot, 8, &spot[0][0]);
+        UNI4(p->ltcol, 13, ltcol, 8, &dif[0][0]);
+        UNI4(p->ltspec, 14, ltspec, 8, &spe[0][0]);
+        UNI4(p->ltamb, 15, ltamb, 8, &ambl[0][0]);
+        UNI4(p->ltpos, 16, ltpos, 8, &pos[0][0]);
+        UNI4(p->ltdir, 17, ltdir, 8, &dir[0][0]);
+        UNI4(p->ltatt, 18, ltatt, 8, &att[0][0]);
+        UNI4(p->ltspot, 19, ltspot, 8, &spot[0][0]);
     }
     float c4[4];
     color4(c4, rs[60]);
-    if (p->tfactor >= 0) glUniform4fv(p->tfactor, 1, c4);
+    UNI4(p->tfactor, 20, tfactor, 1, c4);
     color4(c4, rs[34]);
-    if (p->fogcolor >= 0) glUniform4fv(p->fogcolor, 1, c4);
+    UNI4(p->fogcolor, 21, fogcolor, 1, c4);
     float fp[4] = {rsf(36), rsf(37), rsf(38), 0};
-    if (p->fogparams >= 0) glUniform4fv(p->fogparams, 1, fp);
-    if (p->alpharef >= 0) glUniform1f(p->alpharef, (float)(rs[24] & 255));
+    UNI4(p->fogparams, 22, fogparams, 1, fp);
+    if (p->alpharef >= 0) {
+        float ar = (float)(rs[24] & 255);
+        if (!uni_same(pv, 23, &pv->alpharef, &ar, 1)) glUniform1f(p->alpharef, ar);
+    }
 
-    /* Samplers follow the texture stage states. */
-    static GLuint samplers[8];
-    if (!samplers[0]) glGenSamplers(8, samplers);
+    /* Samplers follow the texture stage states: only for stages with a texture, from a sampler per state. */
     for (int s = 0; s < 8; s++) {
+        if (!k.textype[s]) continue;
         uint32_t *t = dev->tss[s];
         static const GLint wrap[6] = {GL_REPEAT, GL_REPEAT, GL_MIRRORED_REPEAT, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_BORDER, GL_MIRROR_CLAMP_TO_EDGE};
-        glSamplerParameteri(samplers[s], GL_TEXTURE_WRAP_S, wrap[t[13] < 6 ? t[13] : 1]);
-        glSamplerParameteri(samplers[s], GL_TEXTURE_WRAP_T, wrap[t[14] < 6 ? t[14] : 1]);
-        glSamplerParameteri(samplers[s], GL_TEXTURE_WRAP_R, wrap[t[25] < 6 ? t[25] : 1]);
         int lin_mag = t[16] >= 2, lin_min = t[17] >= 2, mip = t[18];
-        glSamplerParameteri(samplers[s], GL_TEXTURE_MAG_FILTER, lin_mag ? GL_LINEAR : GL_NEAREST);
         GLint minf = mip == 0 ? (lin_min ? GL_LINEAR : GL_NEAREST)
                    : mip == 1 ? (lin_min ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST)
                               : (lin_min ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR);
-        glSamplerParameteri(samplers[s], GL_TEXTURE_MIN_FILTER, minf);
-        float bc[4];
-        color4(bc, t[15]);
-        glSamplerParameterfv(samplers[s], GL_TEXTURE_BORDER_COLOR, bc);
-        glBindSampler(s, samplers[s]);
+        GLuint id = sampler_for(wrap[t[13] < 6 ? t[13] : 1], wrap[t[14] < 6 ? t[14] : 1], wrap[t[25] < 6 ? t[25] : 1],
+                                lin_mag ? GL_LINEAR : GL_NEAREST, minf, t[15]);
+        if (stage_sampler[s] != id) {
+            glBindSampler(s, id);
+            stage_sampler[s] = id;
+        }
     }
 }
