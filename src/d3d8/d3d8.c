@@ -132,18 +132,7 @@ D3dStats d3d_stats;
 void gl_context_open(void) {
     static SDL_GLContext ctx;
     if (ctx) return;
-#ifdef __SWITCH2__
-    /* glthread=0 in sh3.ini turns it off; on by default: the GL driver's work leaves the game's thread. */
-    int glthread = 1;
-    FILE *ini = fopen("sh3.ini", "r");
-    char line[128];
-    unsigned v;
-    while (ini && fgets(line, sizeof line, ini))
-        if (sscanf(line, " glthread = %u", &v) == 1) glthread = v;
-    if (ini) fclose(ini);
-    setenv("mesa_glthread", glthread ? "true" : "false", 1);
-    rt_log("gl: glthread %s", glthread ? "on" : "off");
-#endif
+
     /* 4.5 core has glClipControl; older contexts are tried so the log says what the driver offers. */
     static const int versions[][2] = {{4, 6}, {4, 5}, {4, 3}};
     for (int i = 0; i < 3 && !ctx; i++) {

@@ -515,6 +515,36 @@ static void game_thread(void *unused) {
     exit(0);
 }
 
+#if defined(__SWITCH2__) && defined(SH3_PGO_GEN)
+/* Training build (SH3_PGO=GEN): libgcov keeps the counters in memory; every 30 s a thread of its own writes them
+ * to sdmc:/switch/sh3-nx/pgo/ (libgcov adds them to what is there) and zeroes them. Closing the game loses only
+ * the time since the last save. */
+#include <switch.h>
+#include <sys/stat.h>
+void __gcov_dump(void);
+void __gcov_reset(void);
+static Thread pgo_thread;
+static void pgo_save(void *unused) {
+    (void)unused;
+    for (int n = 1;; n++) {
+        svcSleepThread(30ll * 1000000000ll);
+        setenv("GCOV_PREFIX", "sdmc:/switch/sh3-nx", 1);
+        setenv("GCOV_PREFIX_STRIP", "0", 1);
+        mkdir("sdmc:/switch/sh3-nx/pgo", 0777);
+        __gcov_dump();
+        __gcov_reset();
+        FILE *f = fopen("sdmc:/switch/sh3-nx/pgo/pgo.log", "a");
+        if (f) { fprintf(f, "save %d\n", n); fclose(f); }
+    }
+}
+static void pgo_start(void) {
+    if (R_FAILED(threadCreate(&pgo_thread, pgo_save, NULL, NULL, 0x10000, 0x3B, -2)) || R_FAILED(threadStart(&pgo_thread)))
+        rt_log("pgo: no thread for the saves");
+    else
+        rt_log("pgo: training build, the profile is saved every 30 s");
+}
+#endif
+
 int main(int argc, char **argv) {
 #ifdef __SWITCH__
     const char *dir = "sdmc:/switch/sh3-nx";
@@ -523,6 +553,22 @@ int main(int argc, char **argv) {
     /* Switch 2 bring-up: log every step from the start, and keep the GPU driver's stderr. */
     log_on = 1;
     if (freopen("sdmc:/switch/sh3-nx/sh3-stderr.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+    /* Mesa's glthread runs the GL driver (Zink) on a thread of its own. Mesa reads it when EGL starts, which SDL
+     * does when it opens the window, so it is set here. glthread=0 in sh3.ini turns it off. */
+    {
+        int glthread = 1;
+        FILE *ini = fopen("sdmc:/switch/sh3-nx/sh3.ini", "r");
+        char line[128];
+        unsigned v;
+        while (ini && fgets(line, sizeof line, ini))
+            if (sscanf(line, " glthread = %u", &v) == 1) glthread = v;
+        if (ini) fclose(ini);
+        setenv("mesa_glthread", glthread ? "true" : "false", 1);
+        rt_log("start: glthread %s", glthread ? "on" : "off");
+    }
+#ifdef SH3_PGO_GEN
+    pgo_start();
+#endif
 #endif
     if (__nxlink_host.s_addr) {  /* launched by nxlink: stdout/stderr and the log go back to the PC */
         socketInitializeDefault();

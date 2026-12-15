@@ -12,6 +12,22 @@ add_executable(sh3 ${GEN} ${RT})
 target_include_directories(sh3 PRIVATE src/recomp/gen)
 # Lifted code relies on wrapping arithmetic and type punning through guest memory.
 target_compile_options(sh3 PRIVATE -fwrapv -fno-strict-aliasing)
+# Profile-guided optimisation (as in LostOdysseyRecomp's cmake/LoSwitchPgo.cmake): GEN is a training build that
+# saves its counters to sdmc:/switch/sh3-nx/pgo/; USE compiles with them (SH3_PGO_DIR, the folder of .gcda files).
+set(SH3_PGO "OFF" CACHE STRING "OFF, GEN or USE")
+set(SH3_PGO_DIR "${CMAKE_SOURCE_DIR}/pgo" CACHE PATH "SH3_PGO=USE: the folder with the profile")
+if(SH3_PGO STREQUAL "GEN")
+  # Not atomic: threads may lose a few increments, which does not change a layout. No value profiling: libgcov
+  # reads tpidr_el0 for it, which Horizon leaves 0.
+  target_compile_options(sh3 PRIVATE -fprofile-prefix-path=${CMAKE_BINARY_DIR} -fprofile-generate=/pgo
+                         -fprofile-update=single -fno-profile-values)
+  target_compile_definitions(sh3 PRIVATE SH3_PGO_GEN=1)
+  target_link_options(sh3 PRIVATE -fprofile-generate)
+elseif(SH3_PGO STREQUAL "USE")
+  target_compile_options(sh3 PRIVATE -fprofile-prefix-path=${CMAKE_BINARY_DIR} -fprofile-use=${SH3_PGO_DIR}
+                         -fprofile-correction -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch
+                         -freorder-functions -fno-profile-reorder-functions -freorder-blocks-and-partition)
+endif()
 set_source_files_properties(${GEN} PROPERTIES COMPILE_OPTIONS "-w")
 # The launcher's images are built into the binary (src/d3d8/launcher.c).
 file(SHA1 ${CMAKE_SOURCE_DIR}/assets/splash.bmp SPLASH_SHA1)
