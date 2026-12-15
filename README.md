@@ -72,7 +72,11 @@ and the Russian New Edition data. The Switch 1 build is not tested in this fork:
 - **Sound** is mixed at 48 kHz with interpolation, so effects and ambience no longer sound grainy.
 - **Frame rate counter** (`fps=1`), and with `log=1` a line a second with the time the game code, the
   Windows layer and the GPU take.
-- Two hot shadow volume functions run as native code instead of recompiled x87 code.
+- Two hot shadow volume functions and D3DX's vector transform and matrix multiply (32 and 10 million calls in a
+  profiled run) run as native code, in the original order of operations, instead of recompiled x87 code.
+- **Replacement files**: a file of the game's archives is read from `replace/` next to the NRO when it is there
+  (`replace/data/pic/...` as the game names it, or just `replace/<file name>`), at any size, for texture, model,
+  text and sound mods without rebuilding the archives.
 - **Text language and voice for Silent Hill 3 New Edition** (Options > Text language and Voice): New Edition
   installs its variants side by side and switches them by renaming, the game reading only the `.000` archives and
   `data/sound/demo_rfs/`. The port opens the other variants in their place when they are there: English text
@@ -207,6 +211,7 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 | `voice=ru` | `en2003` or `en2012` for New Edition's English voices; `ru` (the default) keeps what is installed |
 | `fog=170` | the fog's complexity as Silent Hill 3 PC Fix sets it (lower is finer); `0` keeps the game's |
 | `sh2eggs=1` | the Silent Hill 2 easter eggs; `0` turns them off |
+| `rumble=300` | rumble strength in percent of what the game asks (the Switch 2's Joy-Con do not rumble through SDL yet) |
 | `lowhealthcube=1` | the low health warning as a small cube; `0` keeps the game's icon |
 | `aniso=16` | anisotropic filtering, `16` (the default), `8`, `4` or `0` for off |
 | `msaa=0` | MSAA samples for the back buffer (the interface): `0` (the default), `2`, `4` or `8` |
