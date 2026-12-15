@@ -3,7 +3,11 @@
 #include <SDL2/SDL.h>
 #include <math.h>
 
+#ifdef __SWITCH__
+#define OUT_RATE 48000  /* the console's own rate, so SDL does not resample again */
+#else
 #define OUT_RATE 44100
+#endif
 #define MAX_BUFS 512
 
 typedef struct {
@@ -107,8 +111,11 @@ static void mix(void *ud, Uint8 *stream, int len) {
                 p = (uint32_t)b->pos;
             }
             uint32_t prev_byte = p * frame_bytes(b);
-            out[2 * f] += sample(b, p, 0) * vol * gl;
-            out[2 * f + 1] += sample(b, p, 1) * vol * gr;
+            uint32_t q = p + 1 < nframes ? p + 1 : b->looping ? 0 : p;
+            float t = (float)(b->pos - p);
+            float l0 = sample(b, p, 0), r0 = sample(b, p, 1);
+            out[2 * f] += (l0 + (sample(b, q, 0) - l0) * t) * vol * gl;
+            out[2 * f + 1] += (r0 + (sample(b, q, 1) - r0) * t) * vol * gr;
             b->pos += step;
             uint32_t now_byte = ((uint32_t)b->pos % nframes) * frame_bytes(b);
             for (uint32_t n = 0; n < b->n_notify; n++) {  /* cursor crossed a notification offset */
