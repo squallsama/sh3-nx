@@ -154,6 +154,74 @@ METHOD(dev_Poll, 1) { return 0; }
 static int ff_muted;  /* DISFFC_STOPALL / SETACTUATORSOFF */
 static int ff_logged;  /* with log=1, the first force feedback calls */
 
+#ifdef __SWITCH__
+#include <switch.h>
+/* The pad's rumble straight through hid: SDL's path returns success and the Switch 2's Joy-Con stay still, so the
+ * vibration devices of the controller in use are opened here, for the style it has now, and each step logged. */
+static HidVibrationDeviceHandle vib_dev[2];
+static int vib_count;
+static HidNpadIdType vib_id;
+static uint32_t vib_style, vib_until;
+static int vib_on;
+
+static int vib_open(void) {
+    static const HidNpadIdType ids[2] = {HidNpadIdType_Handheld, HidNpadIdType_No1};
+    static const uint32_t tags[5] = {HidNpadStyleTag_NpadHandheld, HidNpadStyleTag_NpadJoyDual,
+                                     HidNpadStyleTag_NpadFullKey, HidNpadStyleTag_NpadJoyLeft,
+                                     HidNpadStyleTag_NpadJoyRight};
+    static int logs;
+    for (int i = 0; i < 2; i++) {
+        uint32_t set = hidGetNpadStyleSet(ids[i]), tag = 0;
+        for (int t = 0; t < 5 && !tag; t++) if (set & tags[t]) tag = tags[t];
+        if (!tag) {
+            if (set && logs < 8) logs++, rt_log("rumble: npad %d has styles %08X, none with rumble here", (int)ids[i], set);
+            continue;
+        }
+        if (vib_count && ids[i] == vib_id && tag == vib_style) return 1;
+        int n = tag & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight) ? 1 : 2;
+        Result r = hidInitializeVibrationDevices(vib_dev, n, ids[i], (HidNpadStyleTag)tag);
+        bool permitted = true;
+        hidIsVibrationPermitted(&permitted);
+        if (logs < 8) {
+            logs++;
+            rt_log("rumble: npad %d styles %08X, style %08X: %d devices -> %08X, vibration %s by the system",
+                   (int)ids[i], set, tag, n, r, permitted ? "allowed" : "turned off");
+            for (int d = 0; d < n && !r; d++) {
+                HidVibrationDeviceInfo info = {0};
+                Result ri = hidGetVibrationDeviceInfo(vib_dev[d], &info);
+                rt_log("rumble: device %d: type %u, position %u (%08X)", d, info.type, info.position, ri);
+            }
+        }
+        if (r) { vib_count = 0; continue; }
+        vib_count = n, vib_id = ids[i], vib_style = tag;
+        return 1;
+    }
+    vib_count = 0;
+    return 0;
+}
+
+static void vib_send(float amp) {
+    if (!vib_open()) return;
+    HidVibrationValue v[2];
+    for (int i = 0; i < 2; i++)
+        v[i] = (HidVibrationValue){.amp_low = amp, .freq_low = 160.0f, .amp_high = amp * 0.5f, .freq_high = 320.0f};
+    Result r = hidSendVibrationValues(vib_dev, v, vib_count);
+    vib_on = amp > 0;
+    static int logs;
+    if (logs < 6 && amp > 0) {
+        logs++;
+        HidVibrationValue back = {0};
+        Result rb = hidGetActualVibrationValue(vib_dev[0], &back);
+        rt_log("rumble: hid send %.2f -> %08X, the pad reports %.2f/%.2f (%08X)", amp, r, back.amp_low, back.amp_high, rb);
+    }
+}
+
+/* the pad's poll: ends a rumble whose time is up */
+static void vib_tick(void) {
+    if (vib_on && (int32_t)(SDL_GetTicks() - vib_until) >= 0) vib_send(0);
+}
+#endif
+
 static void rumble(uint32_t mag, uint32_t dur_us) {
     SDL_GameController *c = get_pad();
     if (!c) return;
@@ -174,7 +242,14 @@ static void rumble(uint32_t mag, uint32_t dur_us) {
     static int changes;
     if (v != last_v && changes++ < 200) rt_log("rumble: %u%% for %u ms", v * 100u / 0xFFFFu, v ? ms : 0);
     last_v = v, last_ms = ms, last_t = now;
+#ifdef __SWITCH__
+    (void)c;
+    vib_until = now + (v ? ms : 0);
+    vib_send(v / 65535.0f);
+    int r = 0;
+#else
     int r = SDL_GameControllerRumble(c, v, v, v ? ms : 0);
+#endif
     static int logged;
     if (mag && !logged++) rt_log("rumble: first effect, magnitude %u for %u ms -> %s", mag, ms, r == 0 ? "ok" : SDL_GetError());
 }
@@ -378,6 +453,9 @@ static uint32_t pad_pov(SDL_GameController *c) {  /* hundredths of a degree cloc
  * dwFlags) names an object by GUID and/or type and instance, and where its value goes. */
 static void pad_state(uint32_t dev, uint32_t out, uint32_t size) {
     SDL_GameController *c = get_pad();
+#ifdef __SWITCH__
+    vib_tick();
+#endif
     memset(GPTR(out), 0, size);
     uint32_t fmt = DEV_FORMAT(dev), n = fmt ? MEM32(fmt + 16) : 0, objs = fmt ? MEM32(fmt + 20) : 0;
     int next[3] = {0, 0, 0};
