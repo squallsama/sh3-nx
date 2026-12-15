@@ -368,6 +368,9 @@ METHOD(dev_Present, 5) {
     res_msaa_resolve();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, dev->fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bb->tex, 0);
+    /* No depth left on from a pass into a smaller target (with MSAA the back buffer is drawn elsewhere and the
+     * FBO keeps the last target's): a framebuffer is only as big as its smallest attachment. */
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0, 0, 0, 1);

@@ -4,6 +4,7 @@
 #include "../runtime/host.h"
 #include <math.h>
 #include <string.h>
+#include <ctype.h>
 
 /* The static CRT's memcpy (memmove semantics) and its second copy: their jump tables sit past the end
  * the disassembler finds and are indexed backwards, so the lifted copies cannot follow them. */
@@ -216,8 +217,15 @@ void sub_00404B40(void) {
     /* The PC release points the opening's slot (movie 1, at New Game) at data/arc.000, which is no movie, so the
      * opening (data/movie/op.000, on the disc all the same) never played: it plays here. */
     const char *path = ARG(0) ? GSTR(ARG(0)) : NULL;
-    if (path && !strcmp(path, "data/arc.000")) path = "data/movie/op.000";
-    if (path) movie_play(path);
+    if (path) {
+        /* the slot's name, whatever its case and slashes */
+        char norm[64];
+        size_t n = 0;
+        for (; path[n] && n < sizeof norm - 1; n++) norm[n] = path[n] == '\\' ? '/' : (char)tolower((unsigned char)path[n]);
+        norm[n] = 0;
+        if (n >= 7 && !strcmp(norm + n - 7, "arc.000")) path = "data/movie/op.000";
+        movie_play(path);
+    }
     sub_00404B40_gen();
 }
 

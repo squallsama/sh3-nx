@@ -132,7 +132,7 @@ int movie_play(const char *guest_path) {
     rt_path(guest_path, path, sizeof path);
     Enc enc;
     if (!enc_open(&enc, path)) {
-        rt_log("movie: %s: not found or not a movie", path);
+        rt_log("movie: %s (asked for %s): not found or not a movie", path, guest_path);
         return 0;
     }
     rt_log("movie: %s (%lld bytes)", path, (long long)enc.size);
