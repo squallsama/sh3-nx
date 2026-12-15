@@ -42,6 +42,7 @@ extern unsigned gl_tex_epoch;  /* bumped by every glBindTexture outside bind_tex
 
 typedef struct D3dStats {
     uint32_t draws, up_draws, vb_uploads, tex_uploads, readbacks, programs;
+    uint32_t ms_binds, ms_resolves, ms_writes, ms_clears;  /* MSAA: back buffer binds, resolves, writes around it, clears that turned it on */
     uint64_t up_bytes, vb_bytes, tex_bytes, up_ticks;
 } D3dStats;
 extern D3dStats d3d_stats;

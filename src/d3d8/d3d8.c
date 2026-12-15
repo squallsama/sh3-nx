@@ -440,6 +440,9 @@ METHOD(dev_Present, 5) {
                    d->up_draws / 60, (unsigned long long)(d->up_bytes / 60 >> 10), d->vb_uploads / 60,
                    (unsigned long long)(d->vb_bytes / 60 >> 10), d->tex_uploads / 60,
                    (unsigned long long)(d->tex_bytes / 60 >> 10), d->readbacks, d->programs);
+            if (rt_msaa > 1)
+                rt_log("msaa (per second): %u back buffer binds, %u resolves, %u writes around it, %u clears turning it on",
+                       d->ms_binds, d->ms_resolves, d->ms_writes, d->ms_clears);
             memset(&d3d_stats, 0, sizeof d3d_stats);
             st_swap = st_frame = st_worst = 0;
             st_frames = 0;

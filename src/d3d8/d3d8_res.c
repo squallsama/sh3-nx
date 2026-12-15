@@ -1,6 +1,7 @@
 /* Textures, surfaces and buffers. The game locks a guest memory copy; GL work happens lazily on the
  * render thread (at bind or draw time), so a loader thread may create and fill resources. */
 #include "d3d8.h"
+#include <stdlib.h>
 
 static Res *table[1 << 16];
 static uint32_t next_slot = 1;
@@ -303,7 +304,33 @@ static int ms_ready(Res *bb) {
         ms_failed = 1;
         return 0;
     }
-    rt_log("msaa: %d samples at %ux%u", ms_samples, ms_w, ms_h);
+    /* Self-test: a known color cleared into the renderbuffer must come out of a resolve into the back buffer's
+     * texture; if the driver drops the resolve, the game would show a frozen image, so MSAA stays off. */
+    Res *bb_t = bb;
+    while (glGetError() != GL_NO_ERROR) {}
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0.25f, 0.5f, 0.75f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, ms_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ms_resolve_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface_tex(bb_t), 0);
+    glBlitFramebuffer(0, 0, ms_w, ms_h, 0, 0, ms_w, ms_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    GLenum err = glGetError();
+    uint8_t px[4] = {0};
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, ms_resolve_fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(ms_w / 2, ms_h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ms_resolve_fbo);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);  /* the back buffer starts black, as before */
+    gl_state_invalidate();
+    glBindFramebuffer(GL_FRAMEBUFFER, dev->fbo);
+    int ok = !err && abs(px[0] - 64) < 4 && abs(px[1] - 128) < 4 && abs(px[2] - 191) < 4;
+    rt_log("msaa: %d samples at %ux%u, resolve test %s (error %04X, pixel %u %u %u)", ms_samples, ms_w, ms_h,
+           ok ? "ok" : "FAILED, off", err, px[0], px[1], px[2]);
+    if (!ok) { ms_failed = 1; return 0; }
     ms_stale = 1;  /* the texture has the image until the next full clear */
     return 0;
 }
@@ -311,26 +338,41 @@ static int ms_ready(Res *bb) {
 void res_msaa_resolve(void) {
     if (!ms_dirty) return;
     ms_dirty = 0;
+    d3d_stats.ms_resolves++;
     int depth_on = ms_depth_on;
     ms_depth_on = 0;
+    static int checks = 4, depth_broken;  /* GL errors are read on the first resolves only: each read waits */
     Res *bb = res_of(dev->backbuffer), *ad = res_of(dev->autodepth);
+    glDisable(GL_SCISSOR_TEST);
+    if (checks) while (glGetError() != GL_NO_ERROR) {}
     glBindFramebuffer(GL_READ_FRAMEBUFFER, ms_fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ms_resolve_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface_tex(bb), 0);
-    GLbitfield bits = GL_COLOR_BUFFER_BIT;
-    GLuint depth = depth_on && ad && ad->w == bb->w && ad->h == bb->h ? surface_tex(ad) : 0;
-    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
-    if (depth) bits |= GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
-    glDisable(GL_SCISSOR_TEST);
-    glBlitFramebuffer(0, 0, ms_w, ms_h, 0, 0, ms_w, ms_h, bits, GL_NEAREST);
+    glBlitFramebuffer(0, 0, ms_w, ms_h, 0, 0, ms_w, ms_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    GLenum err = checks ? glGetError() : GL_NO_ERROR;
+    if (err != GL_NO_ERROR) {  /* the image would be lost: back to drawing into the texture */
+        rt_log("msaa: color resolve failed (%04X), off", err);
+        ms_failed = 1;
+        ms_stale = 1;
+    } else if (depth_on && !depth_broken && ad && ad->w == bb->w && ad->h == bb->h) {
+        /* the auto depth gets the depth drawn with the back buffer, for a later pass into another target */
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, surface_tex(ad), 0);
+        glBlitFramebuffer(0, 0, ms_w, ms_h, 0, 0, ms_w, ms_h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+        err = checks ? glGetError() : GL_NO_ERROR;
+        if (err != GL_NO_ERROR) { rt_log("msaa: depth resolve failed (%04X), color only", err); depth_broken = 1; }
+    }
+    if (checks) checks--;
     gl_state_invalidate();
-    glBindFramebuffer(GL_FRAMEBUFFER, ms_bound ? ms_fbo : dev->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, ms_bound && !ms_failed ? ms_fbo : dev->fbo);
 }
 
 /* A write into the back buffer's texture around the renderbuffers: keep what was drawn, then MSAA waits for a
  * full clear. */
 static void ms_written(Res *s) {
     if (!ms_fbo || s != res_of(dev->backbuffer)) return;
+    d3d_stats.ms_writes++;
     ms_stale = 1;
 }
 
@@ -339,6 +381,7 @@ int res_msaa_clear(int depth) {
     Res *bb = res_of(dev->backbuffer);
     if (dev->vp_x != 0 || dev->vp_y != 0 || dev->vp_w < bb->w || dev->vp_h < bb->h) return 0;
     ms_stale = 0;
+    d3d_stats.ms_clears++;
     res_bind_targets();
     return ms_bound;
 }
@@ -349,6 +392,7 @@ void res_bind_targets(void) {
         glBindFramebuffer(GL_FRAMEBUFFER, ms_fbo);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, ds ? ms_depth : 0);
         ms_bound = ms_dirty = 1;
+        d3d_stats.ms_binds++;
         ms_depth_on |= ds != NULL;
         return;
     }
