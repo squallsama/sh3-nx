@@ -203,6 +203,7 @@ static Opt opts[] = {
     {"Text language", "lang", {"ru", "en"}, {"Russian (NE)", "English"}},
     {"Voice", "voice", {"ru", "en2003", "en2012"}, {"Russian (NE)", "English 2003", "English 2012 (HD)"}},
     {"Game threads", "cores", {"3", "1"}, {"Three cores", "One core"}},
+    {"Frame rate", "fpscap", {"60", "30"}, {"60 FPS", "30 FPS"}},
     {"Frame rate counter", "fps", {"0", "1"}, {"Off", "On"}},
     {"Scene resolution", "rtscale", {"auto", "4", "3", "2", "1"}, {"Auto", "x4 (2048)", "x3 (1536)", "x2 (1024)", "Original (512)"}},
     {"Anti-aliasing (UI)", "msaa", {"0", "4", "8", "2"}, {"Off", "MSAA x4", "MSAA x8", "MSAA x2"}},
@@ -217,7 +218,7 @@ static const char *const ru_strings[][2] = {
     {"Left/Right: change   B: back (saves sh3.ini)", "Влево/вправо: изменить   B: назад (сохранит sh3.ini)"},
     {"Press A", "Нажмите A"}, {"Switch 2 port by squallsama", "Порт на Switch 2: squallsama"},
     {"Menu language", "Язык меню"}, {"Resolution", "Разрешение"}, {"Text language", "Язык текста"},
-    {"Voice", "Озвучка"}, {"Game threads", "Потоки игры"}, {"Frame rate counter", "Счётчик FPS"},
+    {"Voice", "Озвучка"}, {"Game threads", "Потоки игры"}, {"Frame rate counter", "Счётчик FPS"}, {"Frame rate", "Частота кадров"},
     {"Scene resolution", "Разрешение сцены"}, {"Anti-aliasing (UI)", "Сглаживание (меню)"},
     {"Texture filtering", "Фильтрация текстур"}, {"VSync", "Вертикальная синхр."},
     {"Auto", "Авто"}, {"Russian (NE)", "Русский (NE)"}, {"English", "Английский"},
@@ -367,7 +368,7 @@ static void draw_options(int sel) {
     text_c(110, 56, C_TEXT, tr("Options"));
     /* the rows, Back with them, fit between the title and the hint; more of them, smaller text */
     const int rows = N_OPTS + 1, top = rows > 9 ? 165 : 190, step = rows > 9 ? (655 - top) / rows : 56;
-    const int fs = step < 44 ? 32 : 36;
+    const int fs = step < 38 ? 30 : step < 44 ? 32 : 36;
     for (int i = 0; i <= N_OPTS; i++) {
         int y = top + i * step;
         uint32_t c = i == sel ? C_SEL : C_TEXT;

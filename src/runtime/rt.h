@@ -64,6 +64,7 @@ extern uint32_t rt_res_w, rt_res_h;
 extern int rt_msaa;                  /* msaa= in sh3.ini: samples of the back buffer, 0/1 off (d3d8_res.c) */
 extern int rt_aniso;                 /* aniso= in sh3.ini: anisotropic filtering, 0 off (d3d8_shader.c) */
 extern int rt_vsync;                 /* vsync= in sh3.ini: 0 (default) lets the game's own timer pace */
+extern int rt_fps_cap;               /* fpscap= in sh3.ini: 60 (default) or 30 frames a second (d3d8.c, sh3.c) */
 extern int rt_variable_fps;          /* framerate= in sh3.ini: 1 variable (default), 0 the game's own ticks */
 extern int rt_frame_variable;        /* this frame skipped the game's wait: Present paces it (sh3.c, d3d8.c) */              /* fps=1 in sh3.ini: frame rate counter */
 extern char rt_game_dir[512];        /* folder with sh3.exe and data/ */

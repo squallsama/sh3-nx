@@ -58,7 +58,8 @@ and the Russian New Edition data. The Switch 1 build is not tested in this fork:
 - **60 FPS in gameplay**, flashlight and shadows included: the frame time of FusionFix (ThirteenAG) outside the
   cutscenes, a frame limiter, and a faster draw path (only changed uniforms are uploaded, a GL state cache, one
   sampler object per state), with profile-guided optimization (`pgo/`). The cutscenes keep whole ticks but are
-  paced by the port's limiter too, a steady 60 where the game's own wait ran at 59.
+  paced by the port's limiter too, a steady 60 where the game's own wait ran at 59. Options > Frame rate sets 30
+  instead (`fpscap=30`), the game moving two ticks a frame as on the PS2.
 - **FMVs**: the `data/movie/*.000` files are decrypted with the game's own cipher and played with FFmpeg,
   letterboxed, with their sound through the game's mixer. Any button skips a movie. The opening
   (`data/movie/op.000`), which the PC release never played (its slot points at `data/arc.000`), plays at start-up.
@@ -195,7 +196,7 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 ## Settings
 
 `sh3.ini`, next to the NRO (every line is optional); the launcher's Options screen sets `ui`, `resolution`, `lang`,
-`voice`, `cores`, `fps`, `rtscale`, `msaa`, `aniso` and `vsync`:
+`voice`, `cores`, `fpscap`, `fps`, `rtscale`, `msaa`, `aniso` and `vsync`:
 
 | Setting | Effect |
 | --- | --- |
@@ -210,6 +211,7 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 | `aniso=16` | anisotropic filtering, `16` (the default), `8`, `4` or `0` for off |
 | `msaa=0` | MSAA samples for the back buffer (the interface): `0` (the default), `2`, `4` or `8` |
 | `vsync=0` | the default; `1` waits for the display's refresh |
+| `fpscap=30` | 30 frames a second, each moving the game by two ticks as on the PS2 (saves battery); `60` is the default |
 | `fps=1` | show the frame rate in a corner |
 | `framerate=native` | the game's own frame pacing everywhere, without the variable frame time |
 | `glthread=0` | turn off Mesa's GL thread |

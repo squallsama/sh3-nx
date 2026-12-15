@@ -143,7 +143,7 @@ void sub_005F15E0(void) {
     prev_sleep = slept;
     int own_mode = ((MEM32(0x70E66A0u) >> 5) & 1) || MEM8(0xBCC63Eu);
     sub_005F15E0_gen();
-    if (in_storeroom) target = 2;
+    if (in_storeroom || rt_fps_cap == 30) target = target < 2 ? 2 : target;  /* the storeroom, fpscap=30: two ticks a frame */
     if (!own_mode) {
         MEM32(0xBCC630u) = (uint32_t)target;
         MEM32(0x72C7E8u) = (uint32_t)target;  /* what 0x41B260 sets: the ticks the frame wait waits for */

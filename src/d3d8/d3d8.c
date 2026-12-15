@@ -406,7 +406,7 @@ METHOD(dev_Present, 5) {
         /* Frames that skipped the game's wait (sh3.c) are capped at 60 here: an early frame sleeps until its slot,
          * a late one goes on at once and the next slot counts from it. */
         static uint64_t next;
-        const uint64_t tf = rt_ticks_per_sec(), period = tf / 60;
+        const uint64_t tf = rt_ticks_per_sec(), period = tf / (uint64_t)(rt_fps_cap == 30 ? 30 : 60);  /* fpscap= */
         uint64_t now = rt_ticks();
         if (rt_frame_variable) {
             if (next && now < next) {

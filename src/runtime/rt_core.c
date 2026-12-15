@@ -44,7 +44,7 @@ uint64_t rt_ticks_per_sec(void) {
 #endif
 }
 int rt_show_fps;  /* fps=1 in sh3.ini: frame rate in the corner (d3d8.c) */
-int rt_variable_fps = 1, rt_frame_variable;
+int rt_variable_fps = 1, rt_frame_variable, rt_fps_cap = 60;
 char rt_game_dir[512] = ".";
 
 #ifdef __SWITCH__
@@ -520,6 +520,7 @@ static void read_ini(void) {
         if (sscanf(line, " fps = %u", &a) == 1) rt_show_fps = a;
         char word[16];
         if (sscanf(line, " framerate = %15s", word) == 1) rt_variable_fps = strcmp(word, "native") != 0;
+        if (sscanf(line, " fpscap = %u", &a) == 1) rt_fps_cap = a == 30 ? 30 : 60;
 #ifdef __SWITCH__
         if (sscanf(line, " log = %u", &a) == 1) log_on = a;
 #endif
@@ -527,7 +528,7 @@ static void read_ini(void) {
     if (ini) fclose(ini);
     host_use_single_core(cores >= 3 ? -1 : 0);
     rt_log("settings: %ux%u, render targets x%d (0 auto), msaa %d, anisotropic %d, vsync %d, frame rate %s", rt_res_w, rt_res_h, rt_scene_scale, rt_msaa, rt_aniso, rt_vsync,
-           rt_variable_fps ? "variable" : "native");
+           rt_variable_fps ? (rt_fps_cap == 30 ? "variable, 30 FPS" : "variable") : (rt_fps_cap == 30 ? "native, 30 FPS" : "native"));
     {
         extern int rt_lang_en, rt_voice;
         static const char *voices[] = {"Russian (as installed)", "English 2003", "English 2012"};
