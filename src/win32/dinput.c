@@ -149,6 +149,7 @@ METHOD(dev_Poll, 1) { return 0; }
 #define EFF_DUR(o) MEM32((o) + 12)
 #define EFF_ON(o) MEM32((o) + 16)
 static int ff_muted;  /* DISFFC_STOPALL / SETACTUATORSOFF */
+static int ff_logged;  /* with log=1, the first force feedback calls */
 
 static void rumble(uint32_t mag, uint32_t dur_us) {
     SDL_GameController *c = get_pad();
@@ -192,13 +193,19 @@ METHOD(eff_GetEffectGuid, 2) { memset(GPTR(ARG(1)), 0, 16); MEM32(ARG(1)) = EFF_
 METHOD(eff_GetParameters, 3) { return 0; }
 METHOD(eff_SetParameters, 3) {
     eff_read(THIS, ARG(1), ARG(2));
+    if (ff_logged++ < 16) rt_log("pad effect %08X parameters %08X: magnitude %u duration %u us", EFF_GUID(THIS), ARG(2), EFF_MAG(THIS), EFF_DUR(THIS));
     if (EFF_ON(THIS) || (ARG(2) & 0x20000000u)) {                  /* DIEP_START */
         EFF_ON(THIS) = 1;
         rumble(EFF_MAG(THIS), EFF_DUR(THIS));
     }
     return 0;
 }
-METHOD(eff_Start, 3) { EFF_ON(THIS) = 1; rumble(EFF_MAG(THIS), EFF_DUR(THIS)); return 0; }
+METHOD(eff_Start, 3) {
+    if (ff_logged++ < 16) rt_log("pad effect %08X start: magnitude %u duration %u us", EFF_GUID(THIS), EFF_MAG(THIS), EFF_DUR(THIS));
+    EFF_ON(THIS) = 1;
+    rumble(EFF_MAG(THIS), EFF_DUR(THIS));
+    return 0;
+}
 METHOD(eff_Stop, 1) { EFF_ON(THIS) = 0; rumble(0, 0); return 0; }
 METHOD(eff_GetEffectStatus, 2) { MEM32(ARG(1)) = EFF_ON(THIS) ? 1 : 0; return 0; }
 METHOD(eff_Download, 1) { return 0; }
@@ -225,7 +232,7 @@ METHOD(dev_CreateEffect, 5) {
     EFF_MAG(e) = 10000;
     EFF_DUR(e) = 0xFFFFFFFFu;
     eff_read(e, ARG(2), 0xFFFFFFFFu & ~0x20000000u);
-    if (rt_trace) rt_log("pad effect %08X created: magnitude %u duration %u us", EFF_GUID(e), EFF_MAG(e), EFF_DUR(e));
+    if (rt_trace || ff_logged++ < 16) rt_log("pad effect %08X created: magnitude %u duration %u us", EFF_GUID(e), EFF_MAG(e), EFF_DUR(e));
     MEM32(ARG(3)) = e;
     return 0;
 }
@@ -237,6 +244,7 @@ METHOD(dev_EnumEffects, 4) {
         {0x13541C22u, 0x03, "Square"}, {0x13541C23u, 0x03, "Sine"}, {0x13541C24u, 0x03, "Triangle"},
         {0x13541C25u, 0x03, "Sawtooth Up"}, {0x13541C26u, 0x03, "Sawtooth Down"},
     };
+    if (ff_logged++ < 16) rt_log("pad EnumEffects type %u, pad %s", ARG(3) & 0xFF, get_pad() ? "present" : "missing");
     if (DEV_KIND(THIS) != DEV_PAD || !get_pad()) return 0;
     uint32_t want = ARG(3) & 0xFF, info = galloc(296);
     for (size_t i = 0; i < sizeof fx / sizeof *fx; i++) {

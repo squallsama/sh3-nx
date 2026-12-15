@@ -371,7 +371,7 @@ void sub_006068F0(void) {  /* file object for an archive file name, or 0 */
     }
 }
 
-/* Reads a replaced file's bytes at the object's position; 1 if the file object has a replacement. */
+/* Reads a replaced file's bytes at the object's position into g_eax's count; 1 if the object has a replacement. */
 static int replace_read(uint32_t fs, uint32_t buf, uint32_t size) {
     int slot = replace_slot(fs);
     if (slot < 0 || !replace_path[slot][0]) return 0;
@@ -385,8 +385,15 @@ static int replace_read(uint32_t fs, uint32_t buf, uint32_t size) {
     }
     if (f) fclose(f);
     g_eax = n;
-    g_esp += 4;  /* ret: cdecl */
     return 1;
+}
+
+/* int ArcFile::Read(buffer, size) (0x608F80, thiscall), the archive file object's read, which every way of
+ * reading a file of the archives comes to: a replaced file is read from replace/. */
+extern void sub_00608F80_gen(void);
+void sub_00608F80(void) {
+    if (replace_read(g_ecx, MEM32(g_esp + 4), MEM32(g_esp + 8))) { g_esp += 12; return; }  /* ret 8 */
+    sub_00608F80_gen();
 }
 
 /* int SH3ReadFile(handle, buffer, size) (0x601CA0): a file of the game's archives into memory. After it:
@@ -396,7 +403,7 @@ extern void sub_00601CA0_gen(void);
 void sub_00601CA0(void) {
     uint32_t handle = ARG(0), buf = ARG(1), size = ARG(2);
     uint32_t fs = handle && buf && (int32_t)size > 0 ? guest_call(0x6068B0u, 1, &handle, 0) : 0;
-    if (!fs || !replace_read(fs, buf, size)) sub_00601CA0_gen();
+    sub_00601CA0_gen();  /* replaced files are read by sub_00608F80 */
     if (!fs || !MEM32(fs + 8)) return;
     const char *name = GSTR(MEM32(fs + 8));
     if (name_is(name, "hu32.cam")) in_storeroom = 1;
@@ -453,6 +460,7 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x0060DA50u: return sub_0060DA50;
     case 0x00601CA0u: return sub_00601CA0;
     case 0x006068F0u: return sub_006068F0;
+    case 0x00608F80u: return sub_00608F80;
     case 0x0062A874u: return sub_0062A874;
     case 0x0062AF9Cu: return sub_0062AF9C;
     case 0x004CB500u: return sub_004CB500;
