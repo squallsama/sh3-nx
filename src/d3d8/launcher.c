@@ -407,7 +407,8 @@ static int same_image(const uint8_t *img, const uint8_t *end, const char *sha1) 
 
 static int warning_shown;
 
-/* A warning screen: wait_ms after it has faded in, "Press A" fades in, and the screen waits for it. */
+/* A warning screen: wait_ms after it has faded in, "Press A" fades in, and the screen waits for it; A goes on
+ * before that too. */
 static void splash(const uint8_t *img, const uint8_t *end, Uint64 wait_ms, const char *sha1) {
     warning_shown = same_image(img, end, sha1);
     int w, h;
@@ -420,7 +421,14 @@ static void splash(const uint8_t *img, const uint8_t *end, Uint64 wait_ms, const
     free(px);
     fade(1);
     Uint64 t0 = SDL_GetTicks64();
-    while (SDL_GetTicks64() - t0 < wait_ms) { poll_input(); present(canvas, CW, CH); }
+    while (SDL_GetTicks64() - t0 < wait_ms) {
+        if (poll_input() == IN_OK) {  /* A goes on at once, without waiting for "Press A" */
+            sound(SND_OK);
+            fade(0);
+            return;
+        }
+        present(canvas, CW, CH);
+    }
     static uint32_t pic[CW * CH];
     memcpy(pic, canvas, sizeof pic);
     for (Uint64 t1 = SDL_GetTicks64(), t = 0; poll_input() != IN_OK || t < FADE_MS;) {
