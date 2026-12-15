@@ -3,6 +3,7 @@
 #include "../runtime/rt.h"
 #include "../runtime/host.h"
 #include <math.h>
+#include <string.h>
 
 /* The static CRT's memcpy (memmove semantics) and its second copy: their jump tables sit past the end
  * the disassembler finds and are indexed backwards, so the lifted copies cannot follow them. */
@@ -150,12 +151,14 @@ void sub_005F15E0(void) {
  * camera and voices were timed for the native pacing) the wait is skipped and each frame moves the game by the
  * time that really passed, in fractions of a tick, which nearly all of the game reads as a float (fTicks); the
  * whole-tick counters still add up to the real time. Present paces those frames to 60 (d3d8.c).
+ * The cutscenes keep whole ticks, but their wait is Present's too: the game's own overshot by about 0.3 ms a
+ * frame (16.95 ms, 59 FPS), and each frame now moves the game by the whole ticks of the time that passed.
  * framerate=native in sh3.ini keeps the game's own pacing everywhere. */
 static int variable_now(void) { return rt_variable_fps && MEM8(0x81FAB5) != 2; }
 
 extern void sub_0041B2C0_gen(void);
 void sub_0041B2C0(void) {  /* the frame wait: an interval of 0 ticks returns at once */
-    rt_frame_variable = variable_now();
+    rt_frame_variable = rt_variable_fps;
     if (rt_frame_variable) MEM32(0x72C7E8u) = 0;
     sub_0041B2C0_gen();
 }
@@ -166,19 +169,31 @@ void sub_0041B2C0(void) {  /* the frame wait: an interval of 0 ticks returns at 
 extern void sub_0060DA50_gen(void);
 void sub_0060DA50(void) {
     static uint64_t prev;
-    static double remainder;
+    static double remainder, cut_remainder, tick_len = 1.0 / 60;
     const uint64_t now = rt_ticks();
     const double elapsed = prev ? (double)(now - prev) / (double)rt_ticks_per_sec() : 0.0;
     prev = now;
-    if (!variable_now()) {
-        remainder = 0.0;
+    if (!rt_variable_fps) {
         sub_0060DA50_gen();
         return;
     }
+    if (!variable_now()) {  /* a cutscene: whole ticks, rounded, the rest carried to the next frame */
+        remainder = 0.0;
+        cut_remainder += elapsed > 0 ? elapsed / tick_len : 1.0;
+        int whole = (int)(cut_remainder + 0.5);
+        if (whole < 1) whole = 1;
+        if (whole > 3) { whole = 3; cut_remainder = 3.0; }  /* after a stall, no jump ahead */
+        cut_remainder -= whole;
+        ARG(0) = (uint32_t)whole;
+        sub_0060DA50_gen();
+        return;
+    }
+    cut_remainder = 0.0;
     ARG(0) = 1;  /* the debug pause and the 50 Hz mode decide as before */
     sub_0060DA50_gen();
     if (MEMF(0x70E67A8u) <= 0.0f) return;  /* paused */
     const double tick = MEMF(0x70E67ACu);  /* one tick in seconds: 1/60, or 1/50 in the 50 Hz mode */
+    if (tick > 0) tick_len = tick;
     double frame_ticks = tick > 0 ? elapsed / tick : 1.0;
     if (frame_ticks < 0.01) frame_ticks = 0.01;
     if (frame_ticks > 3.0) frame_ticks = 3.0;  /* a long stall doesn't make the game jump ahead */
@@ -198,7 +213,11 @@ void sub_0060DA50(void) {
 extern void sub_00404B40_gen(void);
 int movie_play(const char *guest_path);
 void sub_00404B40(void) {
-    if (ARG(0)) movie_play(GSTR(ARG(0)));
+    /* The PC release points the opening's slot (movie 1, at New Game) at data/arc.000, which is no movie, so the
+     * opening (data/movie/op.000, on the disc all the same) never played: it plays here. */
+    const char *path = ARG(0) ? GSTR(ARG(0)) : NULL;
+    if (path && !strcmp(path, "data/arc.000")) path = "data/movie/op.000";
+    if (path) movie_play(path);
     sub_00404B40_gen();
 }
 
