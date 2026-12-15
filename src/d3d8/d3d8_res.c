@@ -368,6 +368,19 @@ void res_msaa_resolve(void) {
     glBindFramebuffer(GL_FRAMEBUFFER, ms_bound && !ms_failed ? ms_fbo : dev->fbo);
 }
 
+/* The game clears the auto depth while another target is bound and then draws the back buffer against it: the
+ * renderbuffer's depth-stencil, which stands in for the auto depth there, is cleared the same way. The clear values
+ * and write masks are the ones the caller set for its own clear. */
+void res_msaa_clear_depth(GLbitfield bits) {
+    if (!ms_fbo || ms_failed || ms_bound || dev->ds != dev->autodepth || !bits) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, ms_fbo);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, ms_depth);
+    glDisable(GL_SCISSOR_TEST);
+    glClear(bits);
+    glBindFramebuffer(GL_FRAMEBUFFER, dev->fbo);
+    if (d3d_trace_now()) rt_log("trace:   msaa depth cleared too (%04X)", bits);
+}
+
 /* A write into the back buffer's texture around the renderbuffers: keep what was drawn, then MSAA waits for a
  * full clear. */
 static void ms_written(Res *s) {

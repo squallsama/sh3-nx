@@ -92,6 +92,8 @@ void res_upload_dirty(Res *t);   /* pushes locked texture levels to GL before a 
 void res_bind_targets(void);     /* attaches dev->rt / dev->ds to the FBO */
 void res_msaa_resolve(void);     /* the multisampled back buffer into its texture, before it is read */
 int res_msaa_clear(int depth);   /* a full clear of the back buffer: MSAA again after a write around it */
+void res_msaa_clear_depth(GLbitfield bits);  /* the auto depth cleared with another target: the same here */
+int d3d_trace_now(void);         /* frames 600-601 with log=1: the passes, clears and copies of a frame */
 /* CopyRects: surface rectangles to another surface (guest copies, then GL). */
 uint32_t res_copy_rects(uint32_t src, uint32_t rects, uint32_t n, uint32_t dst, uint32_t points);
 void res_snapshot_front(void);  /* keeps the presented frame for GetFrontBuffer */

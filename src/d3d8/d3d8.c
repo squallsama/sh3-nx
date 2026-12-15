@@ -359,10 +359,12 @@ static void fps_draw(int ww, int wh) {
     (void)ww;
 }
 
+static void trace_pass(const char *what);
 METHOD(dev_Present, 5) {
     int ww, wh;
     SDL_GL_GetDrawableSize(rt_window, &ww, &wh);
     Res *bb = res_of(dev->backbuffer);
+    if (d3d_trace_now()) trace_pass("Present");
     res_msaa_resolve();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, dev->fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bb->tex, 0);
@@ -500,7 +502,21 @@ METHOD(dev_CreateIndexBuffer, 6) { MEM32(ARG(5)) = res_buffer(RES_IB, ARG(1), AR
 METHOD(dev_CreateRenderTarget, 7) { MEM32(ARG(6)) = res_surface(ARG(1), ARG(2), ARG(3), 1, 0); return 0; }
 METHOD(dev_CreateDepthStencilSurface, 6) { MEM32(ARG(5)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 1); return 0; }
 METHOD(dev_CreateImageSurface, 5) { MEM32(ARG(4)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 0); return 0; }
+int d3d_trace_now(void) { return rt_frame >= 600 && rt_frame <= 601; }
+static void trace_pass(const char *what) {
+    static uint32_t last;
+    uint32_t n = d3d_stats.draws + d3d_stats.up_draws;
+    if (d3d_trace_now()) rt_log("trace: %u draws, then %s", n - last, what);
+    last = n;
+}
 METHOD(dev_SetRenderTarget, 3) {
+    if (d3d_trace_now()) {
+        Res *nr = res_of(ARG(1) ? ARG(1) : dev->rt);
+        char what[128];
+        snprintf(what, sizeof what, "SetRenderTarget %s %ux%u, ds %s", nr == res_of(dev->backbuffer) ? "back buffer" : "target",
+                 nr->w, nr->h, !ARG(2) ? "none" : ARG(2) == dev->autodepth ? "auto" : "other");
+        trace_pass(what);
+    }
     if (ARG(1)) { res_addref(ARG(1)); if (dev->rt) res_release(dev->rt); dev->rt = ARG(1); }
     if (ARG(2)) res_addref(ARG(2));
     if (dev->ds) res_release(dev->ds);
@@ -545,6 +561,11 @@ METHOD(dev_Clear, 7) {
             glClear(mask);
         }
     else glClear(mask);
+    if (!(ARG(1) && ARG(2))) res_msaa_clear_depth(mask & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT));
+    if (d3d_trace_now())
+        rt_log("trace: Clear flags %X rects %u on %s %ux%u, ds %s, viewport %g,%g %gx%g", flags, ARG(1),
+               dev->rt == dev->backbuffer ? "back buffer" : "target", res_of(dev->rt)->w, res_of(dev->rt)->h,
+               !dev->ds ? "none" : dev->ds == dev->autodepth ? "auto" : "other", dev->vp_x, dev->vp_y, dev->vp_w, dev->vp_h);
     return 0;
 }
 
@@ -1136,7 +1157,10 @@ METHOD(dev_GetPixelShaderConstant, 4) {
 }
 
 METHOD(dev_GetFrontBuffer, 2) { return res_read_front(ARG(1)); }
-METHOD(dev_CopyRects, 6) { return res_copy_rects(ARG(1), ARG(2), ARG(3), ARG(4), ARG(5)); }
+METHOD(dev_CopyRects, 6) {
+    if (d3d_trace_now()) trace_pass(ARG(1) == dev->backbuffer ? "CopyRects from the back buffer" : ARG(4) == dev->backbuffer ? "CopyRects to the back buffer" : "CopyRects");
+    return res_copy_rects(ARG(1), ARG(2), ARG(3), ARG(4), ARG(5));
+}
 
 static const ComEntry dev_vt[] = {
     {"IDirect3DDevice8::QueryInterface", dev_QueryInterface}, {"IDirect3DDevice8::AddRef", dev_AddRef},
