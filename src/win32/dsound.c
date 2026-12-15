@@ -442,10 +442,22 @@ static const ComEntry ds_vt[] = {
     {"IDirectSound8::Initialize", NULL}, {"IDirectSound8::VerifyCertification", NULL},
 };
 
+/* The mixer's device, opened by DirectSoundCreate8 or by a movie that plays before the game made one (the
+ * opening, at start-up). */
+static void open_device(void) {
+    if (!mx) mx = SDL_CreateMutex();
+    if (audio) return;
+    SDL_InitSubSystem(SDL_INIT_AUDIO);
+    SDL_AudioSpec want = {.freq = OUT_RATE, .format = AUDIO_F32SYS, .channels = 2, .samples = 1024, .callback = mix}, have;
+    audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (audio) SDL_PauseAudioDevice(audio, 0);
+    else rt_log("no audio device: %s", SDL_GetError());
+}
+int ds_track_ready(void) { open_device(); return audio != 0; }
+
 /* DirectSoundCreate8(guid, out, outer), DSOUND.dll ordinal 11. */
 WINAPI(DirectSoundCreate8, "DSOUND#11", 3) {
     if (!ds_obj) {
-        mx = SDL_CreateMutex();
         vt_ds = com_vtable(ds_vt, sizeof ds_vt / sizeof *ds_vt);
         vt_buf = com_vtable(buf_vt, sizeof buf_vt / sizeof *buf_vt);
         vt_3d = com_vtable(s3_vt, sizeof s3_vt / sizeof *s3_vt);
@@ -453,11 +465,7 @@ WINAPI(DirectSoundCreate8, "DSOUND#11", 3) {
         vt_listener = com_vtable(listener_vt, sizeof listener_vt / sizeof *listener_vt);
         ds_obj = com_new(vt_ds, 8);
         listener_obj = com_new(vt_listener, 8);
-        SDL_InitSubSystem(SDL_INIT_AUDIO);
-        SDL_AudioSpec want = {.freq = OUT_RATE, .format = AUDIO_F32SYS, .channels = 2, .samples = 1024, .callback = mix}, have;
-        audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-        if (audio) SDL_PauseAudioDevice(audio, 0);
-        else rt_log("no audio device: %s", SDL_GetError());
+        open_device();
     }
     MEM32(ARG(1)) = ds_obj;
     return 0;

@@ -20,6 +20,7 @@ void ds_track_write(const float *lr, int frames);
 void ds_track_clear(void);
 uint32_t ds_track_played(void);
 int ds_out_rate(void);
+int ds_track_ready(void);  /* opens the mixer's device if the game has not yet: 0 without sound */
 void res_bind_targets(void);
 void gl_state_invalidate(void);
 extern unsigned gl_tex_epoch;
@@ -186,7 +187,10 @@ int movie_play(const char *guest_path) {
     SDL_GameController *pad = movie_pad();
     int held = any_button(pad), skip = 0;
     const int rate = ds_out_rate();
+    if (as >= 0 && !ds_track_ready()) as = -1;  /* no sound device: the video on the wall clock */
     const uint32_t played0 = ds_track_played();
+    uint32_t clock_seen = played0;
+    double clock_moved = now_s();  /* when the audio clock last advanced: one that stands still is given up */
     uint64_t written = 0;  /* audio frames queued */
     double start = now_s(), vbase = -1;  /* wall clock without audio; first video pts */
     ds_track_clear();
@@ -207,7 +211,13 @@ int movie_play(const char *guest_path) {
                 while (got > 0 && written - (ds_track_played() - played0) > (uint64_t)rate * 2 && !skip) {
                     SDL_Delay(5);
                     rt_pump_events();
+                    int b = any_button(pad);
+                    if (b && !held) skip = 1;
+                    held = b;
+                    if (ds_track_played() != clock_seen) { clock_seen = ds_track_played(); clock_moved = now_s(); }
+                    else if (now_s() - clock_moved > 1.0) { rt_log("movie: the sound does not play, video alone"); as = -1; break; }
                 }
+                if (as < 0) break;
                 if (got > 0) { ds_track_write(pcm, got); written += got; }
             }
         } else if (pkt->stream_index == vs && avcodec_send_packet(vc, pkt) >= 0) {
@@ -223,6 +233,14 @@ int movie_play(const char *guest_path) {
                 sws_scale(sws, (const uint8_t *const *)fr->data, fr->linesize, 0, fr->height, dst, stride);
                 /* wait for the frame's time on the audio clock (the wall clock when there is no audio) */
                 for (;;) {
+                    if (as >= 0 && written) {
+                        if (ds_track_played() != clock_seen) { clock_seen = ds_track_played(); clock_moved = now_s(); }
+                        else if (now_s() - clock_moved > 1.0) {
+                            rt_log("movie: the sound does not play, video alone");
+                            as = -1;
+                            start = now_s() - pts;
+                        }
+                    }
                     double clock = as >= 0 && written ? (double)(ds_track_played() - played0) / rate : now_s() - start;
                     if (clock >= pts || skip) break;
                     rt_pump_events();
@@ -244,7 +262,7 @@ int movie_play(const char *guest_path) {
         av_packet_unref(pkt);
     }
     /* let the last audio play out unless skipped */
-    while (!skip && as >= 0 && written > (uint64_t)(ds_track_played() - played0)) {
+    for (double t_end = now_s(); !skip && as >= 0 && written > (uint64_t)(ds_track_played() - played0) && now_s() - t_end < 5.0;) {
         rt_pump_events();
         int b = any_button(pad);
         if (b && !held) skip = 1;
