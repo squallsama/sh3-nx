@@ -493,6 +493,7 @@ METHOD(dev_GetGammaRamp, 2) {
     return 0;
 }
 METHOD(dev_CreateTexture, 8) {
+    if (ARG(4) & 1) rt_log("render target texture %ux%u, %u levels, format %u", ARG(1), ARG(2), ARG(3), ARG(5));
     MEM32(ARG(7)) = res_texture(ARG(1), ARG(2), ARG(3), ARG(4), ARG(5), ARG(6), 0);
     return MEM32(ARG(7)) ? 0 : D3DERR_INVALIDCALL;
 }
@@ -502,10 +503,10 @@ METHOD(dev_CreateCubeTexture, 7) {
 }
 METHOD(dev_CreateVertexBuffer, 6) { MEM32(ARG(5)) = res_buffer(RES_VB, ARG(1), ARG(2), ARG(3), ARG(4)); return 0; }
 METHOD(dev_CreateIndexBuffer, 6) { MEM32(ARG(5)) = res_buffer(RES_IB, ARG(1), ARG(2), ARG(3), ARG(4)); return 0; }
-METHOD(dev_CreateRenderTarget, 7) { MEM32(ARG(6)) = res_surface(ARG(1), ARG(2), ARG(3), 1, 0); return 0; }
+METHOD(dev_CreateRenderTarget, 7) { rt_log("render target surface %ux%u, format %u", ARG(1), ARG(2), ARG(3)); MEM32(ARG(6)) = res_surface(ARG(1), ARG(2), ARG(3), 1, 0); return 0; }
 METHOD(dev_CreateDepthStencilSurface, 6) { MEM32(ARG(5)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 1); return 0; }
 METHOD(dev_CreateImageSurface, 5) { MEM32(ARG(4)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 0); return 0; }
-int d3d_trace_now(void) { return rt_frame >= 600 && rt_frame <= 601; }
+int d3d_trace_now(void) { return rt_frame % 1800 == 600; }  /* one frame every 30 s, from 10 s in */
 static void trace_pass(const char *what) {
     static uint32_t last;
     uint32_t n = d3d_stats.draws + d3d_stats.up_draws;
