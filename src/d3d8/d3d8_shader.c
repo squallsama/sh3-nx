@@ -841,7 +841,9 @@ void shader_bind_for_draw(int rhw, uint32_t vs, const int *present) {
 
     /* Uniforms: only the ones whose value changed since this program last drew. */
     if (p->halfpix >= 0) {
-        float hp[2] = {1.0f / dev->vp_w, -1.0f / dev->vp_h};
+        /* D3D's half-pixel offset, in the target's real pixels: in D3D pixels a bigger render target (d3d8_res.c)
+         * moved feedback effects (the transitions) by more than a texel a pass, and they slid off the screen. */
+        float hp[2] = {1.0f / (dev->vp_w * d3d_rt_scale), -1.0f / (dev->vp_h * d3d_rt_scale)};
         if (!uni_same(pv, 0, pv->halfpix, hp, 2)) glUniform2f(p->halfpix, hp[0], hp[1]);
     }
     float vp[4] = {dev->vp_x, dev->vp_y, dev->vp_w, dev->vp_h};
