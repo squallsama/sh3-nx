@@ -137,12 +137,15 @@ void gl_context_open(void) {
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, versions[i][0]);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, versions[i][1]);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        rt_log("gl: SDL_GL_CreateContext %d.%d core", versions[i][0], versions[i][1]);
         ctx = SDL_GL_CreateContext(rt_window);
         if (!ctx) rt_log("GL %d.%d core: %s", versions[i][0], versions[i][1], SDL_GetError());
     }
     if (!ctx) rt_fatal("no OpenGL 4.3+ core context: %s", SDL_GetError());
+    rt_log("gl: context made, loading functions");
     SDL_GL_SetSwapInterval(1);
     gl_load();
+    rt_log("gl: %s / %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
 }
 
 METHOD(d3d_CreateDevice, 7) {

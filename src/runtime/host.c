@@ -105,18 +105,31 @@ static uint8_t *window;
  * as in LostOdysseyRecomp's Switch 2 build: guest addresses are offsets into it and committing only
  * zeroes. The GPU driver allocates from the same heap, so the window is at most 2 GB (the exe image
  * below 0x08000000 and 1.75 GB of guest heap from 0x10000000) and leaves at least 1 GB free. */
-extern char *fake_heap_start, *fake_heap_end;
 static uint64_t window_size;
 void *host_arena_reserve(void) {
-    static const uint64_t sizes[] = {2ull << 30, 3ull << 29, 5ull << 28, 1ull << 30, 3ull << 28};
+    /* libounce has an allocator of its own, so the heap size is found by trying: the largest window
+     * that still leaves 1 GB the GPU driver can allocate, else the largest window at all. */
+    static const uint64_t sizes[] = {2ull << 30, 3ull << 29, 5ull << 28, 1ull << 30, 3ull << 28, 1ull << 29};
     const unsigned n = sizeof sizes / sizeof *sizes;
-    uint64_t heap = (uint64_t)(fake_heap_end - fake_heap_start);
-    for (unsigned i = 0; i < n && !window; i++)
-        if (sizes[i] + (1ull << 30) <= heap || i == n - 1)
-            if ((window = memalign(CHUNK_ALIGN, sizes[i]))) window_size = sizes[i];
-    if (!window) rt_fatal("cannot allocate the guest window (heap %llu MB)", (unsigned long long)(heap >> 20));
-    rt_log("guest window: %llu MB of a %llu MB heap at %p", (unsigned long long)(window_size >> 20),
-           (unsigned long long)(heap >> 20), (void *)window);
+    for (int pass = 0; pass < 2 && !window; pass++)
+        for (unsigned i = 0; i < n && !window; i++) {
+            uint8_t *w = memalign(0x1000, sizes[i]);
+            if (!w) continue;
+            void *room = pass ? NULL : malloc(1ull << 30);
+            if (pass || room) {
+                window = w;
+                window_size = sizes[i];
+            } else {
+                free(w);
+            }
+            free(room);
+        }
+    u64 total = 0, used = 0;
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    rt_log("memory: process total %llu MB, used %llu MB", (unsigned long long)(total >> 20), (unsigned long long)(used >> 20));
+    if (!window) rt_fatal("cannot allocate the guest window");
+    rt_log("guest window: %llu MB of heap at %p", (unsigned long long)(window_size >> 20), (void *)window);
     return window;
 }
 void host_arena_commit(uint32_t va, uint32_t len) {

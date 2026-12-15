@@ -491,7 +491,9 @@ void rt_game_setup(void) {
 static void game_thread(void *unused) {
     (void)unused;
     rt_thread_init_main(1u << 20);
+    rt_log("start: game thread running, launcher next");
     launcher_run();
+    rt_log("start: launcher done, entry point next");
     xbe_entry_point();
     rt_log("entry point returned");
     exit(0);
@@ -501,6 +503,11 @@ int main(int argc, char **argv) {
 #ifdef __SWITCH__
     const char *dir = "sdmc:/switch/sh3-nx";
     (void)argc; (void)argv;
+#ifdef __SWITCH2__
+    /* Switch 2 bring-up: log every step from the start, and keep the GPU driver's stderr. */
+    log_on = 1;
+    if (freopen("sdmc:/switch/sh3-nx/sh3-stderr.txt", "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+#endif
     if (__nxlink_host.s_addr) {  /* launched by nxlink: stdout/stderr and the log go back to the PC */
         socketInitializeDefault();
         if (nxlinkStdio() >= 0) log_on = 1;
@@ -515,8 +522,11 @@ int main(int argc, char **argv) {
     if (getenv("SH3_COVER")) cover_from = abs(atoi(getenv("SH3_COVER"))), cover_all = atoi(getenv("SH3_COVER")) < 0;
     if (getenv("SH3_ORACLE")) sscanf(getenv("SH3_ORACLE"), "%x,%u", &oracle_va, &oracle_nth);
 
+    rt_log("start: in %s", rt_game_dir);
     host_crash_handlers(on_crash);
+    rt_log("start: crash handlers set");
     arena_init();
+    rt_log("start: guest window ready");
     recomp_dispatch_init();
     host_thread_start(game_thread, NULL, 16u << 20);
     for (;;) sleep(1000);
