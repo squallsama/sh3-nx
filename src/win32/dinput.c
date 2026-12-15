@@ -160,15 +160,21 @@ static void rumble(uint32_t mag, uint32_t dur_us) {
     if (ff_muted) mag = 0;
     uint32_t ms = dur_us == 0xFFFFFFFFu || dur_us == 0 ? 0xFFFFFFFFu : (dur_us + 999) / 1000;
     if (ms > 10000) ms = 10000;  /* "infinite" effects are refreshed by Start or stopped explicitly */
-    uint16_t v = (uint16_t)(mag > 10000 ? 0xFFFF : mag * 0xFFFFu / 10000);
+    /* rumble= in sh3.ini scales the game's magnitudes (percent, 300 by default): they were made for the PC's
+     * and PS2's motors, and at their size the Switch's HD rumble is hardly felt */
+    extern int sh3_rumble_scale;
+    uint32_t scaled = (uint32_t)((uint64_t)mag * (uint32_t)sh3_rumble_scale / 100);
+    uint16_t v = (uint16_t)(scaled > 10000 ? 0xFFFF : scaled * 0xFFFFu / 10000);
     /* the game sets its effects' parameters every frame: the pad hears only changes, and a long one again
      * before it runs out */
     static uint16_t last_v = 0xFFFF;
     static uint32_t last_ms, last_t;
     uint32_t now = SDL_GetTicks();
     if (v == last_v && ms == last_ms && (!v || now - last_t < (ms > 1000 ? ms - 500 : ms))) return;
+    static int changes;
+    if (v != last_v && changes++ < 200) rt_log("rumble: %u%% for %u ms", v * 100u / 0xFFFFu, v ? ms : 0);
     last_v = v, last_ms = ms, last_t = now;
-    int r = SDL_GameControllerRumble(c, v, v, mag ? ms : 0);
+    int r = SDL_GameControllerRumble(c, v, v, v ? ms : 0);
     static int logged;
     if (mag && !logged++) rt_log("rumble: first effect, magnitude %u for %u ms -> %s", mag, ms, r == 0 ? "ok" : SDL_GetError());
 }

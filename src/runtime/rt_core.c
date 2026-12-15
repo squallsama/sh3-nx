@@ -510,6 +510,7 @@ static void read_ini(void) {
             if (sscanf(line, " fog = %u", &a) == 1) sh3_fog_complexity = (int)a;
             if (sscanf(line, " sh2eggs = %u", &a) == 1) sh3_sh2_eggs = a != 0;
             if (sscanf(line, " lowhealthcube = %u", &a) == 1) sh3_low_health_cube = a != 0;
+            { extern int sh3_rumble_scale; if (sscanf(line, " rumble = %u", &a) == 1) sh3_rumble_scale = a > 1000 ? 1000 : (int)a; }
             if (sscanf(line, " voice = %15s", w) == 1) rt_voice = !strcasecmp(w, "en2003") ? 1 : !strcasecmp(w, "en2012") ? 2 : 0;
         }
         if (sscanf(line, " msaa = %u", &a) == 1) rt_msaa = a > 8 ? 8 : (int)a;

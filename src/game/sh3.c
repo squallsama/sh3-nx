@@ -166,6 +166,14 @@ static int variable_now(void) { return rt_variable_fps && MEM8(0x81FAB5) != 2 &&
 
 extern void sub_0041B2C0_gen(void);
 void sub_0041B2C0(void) {  /* the frame wait: an interval of 0 ticks returns at once */
+    {   /* with log=1: the scene type and the game's own modes as they change (to tell menus apart) */
+        static uint32_t last = 0xFFFFFFFFu;
+        static int n;
+        uint32_t now = MEM8(0x81FAB5) | MEM8(0x81FAB4) << 8 | ((MEM32(0x70E66A0u) >> 5) & 1) << 16 | (uint32_t)MEM8(0xBCC63Eu) << 24;
+        if (now != last && n++ < 300)
+            rt_log("mode: scene %u/%u, own bit %u, flag %u (frame %d)", now & 0xFF, now >> 8 & 0xFF, now >> 16 & 1, now >> 24, rt_frame);
+        last = now;
+    }
     rt_frame_variable = rt_variable_fps && !in_storeroom;
     if (rt_frame_variable) MEM32(0x72C7E8u) = 0;
     sub_0041B2C0_gen();
@@ -329,6 +337,7 @@ void sub_0062AF9C(void) {
  * Found by reading what its Silent_Hill_3_PC_Fix.dll does to sh3.exe and done here the port's way. */
 #include "pcfix_text.h"
 int sh3_fog_complexity = 170, sh3_sh2_eggs = 1, sh3_low_health_cube = 1;  /* fog=, sh2eggs=, lowhealthcube= in sh3.ini */
+int sh3_rumble_scale = 300;  /* rumble= in sh3.ini, percent (dinput.c) */
 
 static int name_is(const char *path, const char *name) {
     size_t lp = strlen(path), ln = strlen(name);
