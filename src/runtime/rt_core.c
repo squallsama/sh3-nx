@@ -30,6 +30,17 @@ RECOMP_TLS volatile uint32_t g_icall_trace_idx;
 RECOMP_TLS volatile uint64_t g_icall_count;
 
 int rt_trace;
+__thread uint64_t rt_bridge_ticks, rt_sleep_ticks;
+__thread int rt_bridge_depth;
+uint64_t rt_ticks_per_sec(void) {
+#if defined(__aarch64__)
+    uint64_t f;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+    return f;
+#else
+    return 1000000000ull;
+#endif
+}
 int rt_show_fps;  /* fps=1 in sh3.ini: frame rate in the corner (d3d8.c) */
 char rt_game_dir[512] = ".";
 

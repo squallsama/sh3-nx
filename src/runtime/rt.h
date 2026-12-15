@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Guest <-> host pointers. Guest address 0 stays NULL. */
 #define GPTR(va) ((va) ? (void *)XBOX_PTR(va) : NULL)
@@ -23,9 +24,26 @@ static inline uint32_t GVA(const void *p) {
 typedef struct Bridge { const char *name; void (*fn)(void); } Bridge;
 #define BRIDGE_REG(cname, ename) \
     static const Bridge cname##_reg __attribute__((used, section("game_bridges"), aligned(8))) = { ename, cname }
+static inline uint64_t rt_ticks(void) {
+#if defined(__aarch64__)
+    uint64_t v;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(v));
+    return v;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+#endif
+}
+uint64_t rt_ticks_per_sec(void);
+extern __thread uint64_t rt_bridge_ticks, rt_sleep_ticks;  /* this thread's time in bridges, and in Sleep */
+extern __thread int rt_bridge_depth;
+static inline uint64_t rt_bridge_enter(void) { return rt_bridge_depth++ ? 0 : rt_ticks(); }
+static inline void rt_bridge_leave(uint64_t t0) { if (!--rt_bridge_depth) rt_bridge_ticks += rt_ticks() - t0; }
 #define WINAPI(cname, ename, n) \
     static uint32_t cname##_impl(void); \
-    static void cname(void) { uint32_t _r = cname##_impl(); g_eax = _r; g_esp += 4 + 4 * (n); } \
+    static void cname(void) { uint64_t _t = rt_bridge_enter(); uint32_t _r = cname##_impl(); rt_bridge_leave(_t); \
+                              g_eax = _r; g_esp += 4 + 4 * (n); } \
     BRIDGE_REG(cname, ename); \
     static uint32_t cname##_impl(void)
 #define CDECL(cname, ename) WINAPI(cname, ename, 0)
@@ -58,7 +76,8 @@ uint32_t rt_host_fn(const char *name, void (*fn)(void));
  * Methods are stdcall with `this` as ARG(0); METHOD(cname, n) pops n arguments including this. */
 #define METHOD(cname, n) \
     static uint32_t cname##_impl(void); \
-    static void cname(void) { uint32_t _r = cname##_impl(); g_eax = _r; g_esp += 4 + 4 * (n); } \
+    static void cname(void) { uint64_t _t = rt_bridge_enter(); uint32_t _r = cname##_impl(); rt_bridge_leave(_t); \
+                              g_eax = _r; g_esp += 4 + 4 * (n); } \
     static uint32_t cname##_impl(void)
 #define THIS ARG(0)
 typedef struct { const char *name; void (*fn)(void); } ComEntry;  /* fn NULL: stops the port when called */

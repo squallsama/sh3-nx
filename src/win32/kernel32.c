@@ -456,7 +456,9 @@ WINAPI(TlsSetValue, "TlsSetValue", 2) { tls_slot[ARG(0) & 63] = ARG(1); return 1
 /* Sleep(0) sleeps 0.1 ms rather than yielding: SH2's frame limiters spun on it until a
  * QueryPerformanceCounter deadline, which otherwise kept two cores busy doing nothing. */
 WINAPI(Sleep, "Sleep", 1) {
+    uint64_t t0 = rt_ticks();
     usleep(ARG(0) ? ARG(0) * 1000u : 100);
+    rt_sleep_ticks += rt_ticks() - t0;
     return 0;
 }
 

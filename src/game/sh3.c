@@ -99,32 +99,45 @@ void sub_00495B60(void) {
     MEM8(0x897E3C) = done;
 }
 
-/* The frame interval (0x5F15E0): once a frame, the game sets how many 1/60 s ticks a frame lasts, 1 (60 FPS) or
- * 2 (30 FPS), from the ticks the frame wait (0x41B2C0) saw pass (0x72C7F4) and the ticks it waited for
- * (0x72C7F8, stored minus one). As shipped, one late frame dropped the game to 30 FPS for a second, so it kept
- * falling back to 30; patch_exe.py stores plus one there instead (FusionFix), which keeps 60 but never goes to
- * 30, so a scene the console can't draw in 16.7 ms (the flashlight's shadows) ran at 30 frames with one tick
- * each: the game at half speed. Here the interval goes to the ticks a frame takes only when frames are late
- * most of the time (8 of the last 12), and back to one tick after 30 frames in a row on time. */
+/* The frame interval (0x5F15E0): once a frame the game sets how many 1/60 s ticks a frame lasts, 1 (60 FPS),
+ * 2 (30 FPS) or 3, and the game moves that many ticks a frame. As shipped, one late frame dropped it to 30 FPS
+ * for a second, so it kept falling back to 30; with the FusionFix byte in patch_exe.py it stays at one tick,
+ * and a scene the console can't make in 16.7 ms (the flashlight's shadows) then ran at half speed. Here the
+ * interval follows the time the frames really take to make, without the time asleep in the frame wait: up
+ * when 8 of the last 12 frames needed more ticks than it gives, down after 30 frames in a row that needed fewer.
+ * The modes that ask for one tick (bit 5 of 0x70E66A0, flag 0xBCC63E) are the game's own and stay as they are. */
 extern void sub_005F15E0_gen(void);
 void sub_005F15E0(void) {
-    static uint8_t late_hist[12];
-    static int hist_i, late_n, on_time_run;
-    const uint32_t waited_at = 0x72C7F8u;
-    int32_t cur = (int32_t)MEM32(0xBCC630u), elapsed = (int32_t)MEM32(0x72C7F4u);
-    int32_t stored = (int32_t)MEM32(waited_at), waited = stored - 1;  /* the patched code stores waited + 1 */
-    int late = elapsed - waited >= 1;  /* a tick went by while the frame was still being made */
-    late_n += late - late_hist[hist_i];
-    late_hist[hist_i] = (uint8_t)late;
-    hist_i = (hist_i + 1) % 12;
-    on_time_run = late ? 0 : on_time_run + 1;
-    if (cur <= 1) {
-        if (late_n >= 8) MEM32(waited_at) = (uint32_t)(waited - 1);  /* as shipped: the interval follows the frame */
-    } else if (on_time_run < 30) {
-        MEM32(waited_at) = (uint32_t)(elapsed - cur);  /* keep the interval it has */
+    static uint64_t prev_t, prev_sleep;
+    static uint8_t over_hist[12];
+    static int hist_i, over_n, under_run, target = 1;
+    const uint64_t now = rt_ticks(), slept = rt_sleep_ticks, hz = rt_ticks_per_sec();
+    if (prev_t) {
+        double work_ms = (double)((now - prev_t) - (slept - prev_sleep)) * 1000.0 / hz;
+        int need = work_ms < 15.5 ? 1 : work_ms < 32.0 ? 2 : 3;
+        int over = need > target;
+        over_n += over - over_hist[hist_i];
+        over_hist[hist_i] = (uint8_t)over;
+        hist_i = (hist_i + 1) % 12;
+        under_run = need < target ? under_run + 1 : 0;
+        if (over_n >= 8 && target < 3) {
+            target++;
+            over_n = 0;
+            memset(over_hist, 0, sizeof over_hist);
+            under_run = 0;
+        } else if (under_run >= 30 && target > 1) {
+            target--;
+            under_run = 0;
+        }
     }
+    prev_t = now;
+    prev_sleep = slept;
+    int own_mode = ((MEM32(0x70E66A0u) >> 5) & 1) || MEM8(0xBCC63Eu);
     sub_005F15E0_gen();
-    MEM32(waited_at) = (uint32_t)stored;
+    if (!own_mode) {
+        MEM32(0xBCC630u) = (uint32_t)target;
+        MEM32(0x72C7E8u) = (uint32_t)target;  /* what 0x41B260 sets: the ticks the frame wait waits for */
+    }
 }
 
 /* Called once after sh3.exe is loaded: the variables tools/patch_exe.py points code at. */

@@ -132,6 +132,18 @@ D3dStats d3d_stats;
 void gl_context_open(void) {
     static SDL_GLContext ctx;
     if (ctx) return;
+#ifdef __SWITCH2__
+    /* glthread=0 in sh3.ini turns it off; on by default: the GL driver's work leaves the game's thread. */
+    int glthread = 1;
+    FILE *ini = fopen("sh3.ini", "r");
+    char line[128];
+    unsigned v;
+    while (ini && fgets(line, sizeof line, ini))
+        if (sscanf(line, " glthread = %u", &v) == 1) glthread = v;
+    if (ini) fclose(ini);
+    setenv("mesa_glthread", glthread ? "true" : "false", 1);
+    rt_log("gl: glthread %s", glthread ? "on" : "off");
+#endif
     /* 4.5 core has glClipControl; older contexts are tried so the log says what the driver offers. */
     static const int versions[][2] = {{4, 6}, {4, 5}, {4, 3}};
     for (int i = 0; i < 3 && !ctx; i++) {
@@ -402,6 +414,17 @@ METHOD(dev_Present, 5) {
         st_prev = st_t1;
         if (++st_frames == 60) {
             const D3dStats *d = &d3d_stats;
+            static uint64_t br_prev, sl_prev, tk_prev;
+            uint64_t tk = rt_ticks(), tf = rt_ticks_per_sec();
+            if (tk_prev) {
+                double total = (tk - tk_prev) * 1000.0 / tf / 60, bridges = (rt_bridge_ticks - br_prev) * 1000.0 / tf / 60;
+                double sleeps = (rt_sleep_ticks - sl_prev) * 1000.0 / tf / 60;
+                rt_log("frame split: %.2f ms = game code %.2f + port %.2f + Sleep %.2f (render thread, per frame)",
+                       total, total - bridges, bridges - sleeps, sleeps);
+            }
+            br_prev = rt_bridge_ticks;
+            sl_prev = rt_sleep_ticks;
+            tk_prev = tk;
             rt_log("perf: %.1f ms/frame (worst %.1f), swap wait %.1f ms, UP draws %.2f ms; interval %u; per frame: %u draws, %u UP draws %llu KB, "
                    "%u VB uploads %llu KB, %u texture uploads %llu KB, %u readbacks, %u new programs",
                    st_frame * 1000.0 / hz / 59, st_worst * 1000.0 / hz, st_swap * 1000.0 / hz / 60,
