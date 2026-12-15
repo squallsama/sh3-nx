@@ -98,13 +98,28 @@ static int font_w;
 
 static uint32_t rgb(int r, int g, int b) { return 0xFF000000u | b << 16 | g << 8 | r; }  /* RGBA bytes */
 
+/* The next character of UTF-8 text as its cell in the font atlas: ASCII 32-126 in cells 0-94, the Cyrillic
+ * А-я from cell 96, Ё and ё after them (tools/launcher_font_cyrillic.py); -1 for anything else. */
+static int next_glyph(const char **s) {
+    const unsigned char *p = (const unsigned char *)*s;
+    unsigned cp = *p++;
+    if (cp >= 0xC0 && cp < 0xE0 && (*p & 0xC0) == 0x80) cp = (cp & 0x1F) << 6 | (*p++ & 0x3F);
+    else if (cp >= 0x80) { while ((*p & 0xC0) == 0x80) p++; cp = 0; }
+    *s = (const char *)p;
+    if (cp >= 32 && cp < 127) return (int)cp - 32;
+    if (cp >= 0x410 && cp < 0x450) return 96 + (int)(cp - 0x410);
+    if (cp == 0x401) return 160;
+    if (cp == 0x451) return 161;
+    return -1;
+}
+
 /* Text at x (left edge) and baseline y; size = glyph height in px (80 = the atlas'), sampled bilinearly. */
 static int text(int x, int y, int size, uint32_t color, const char *s) {
     float k = size / 80.0f;
     int adv = (int)(36 * k + 0.5f), cw = (int)(40 * k + 0.5f), ch = size, top = y - (int)(60 * k);
-    for (; *s; s++, x += adv) {
-        int c = (unsigned char)*s - 32;
-        if (c <= 0 || c >= 95 || !font_px) continue;
+    for (; *s; x += adv) {
+        int c = next_glyph(&s);
+        if (c <= 0 || !font_px) continue;
         int gx = c % 16 * 40, gy = c / 16 * 80;
         for (int py = 0; py < ch; py++) {
             int oy = top + py;
@@ -165,7 +180,11 @@ static void image(const uint32_t *img, int w, int h, int x, int y, int dw, int d
     }
 }
 
-static int text_w(int size, const char *s) { return (int)strlen(s) * (int)(36 * size / 80.0f + 0.5f); }
+static int text_w(int size, const char *s) {
+    int n = 0;
+    while (*s) next_glyph(&s), n++;
+    return n * (int)(36 * size / 80.0f + 0.5f);
+}
 static void text_c(int y, int size, uint32_t color, const char *s) { text((CW - text_w(size, s)) / 2, y, size, color, s); }
 
 /* ---- sh3.ini ---- */
@@ -178,6 +197,7 @@ typedef struct {
 } Opt;
 
 static Opt opts[] = {
+    {"Menu language", "ui", {"en", "ru"}, {"English", "Русский"}},
     {"Resolution", "resolution", {"auto", "1280x720", "1920x1080", "2560x1440", "3840x2160", "960x720", "640x480"},
      {"Auto", "720p", "1080p", "1440p", "4K", "4:3 (960x720)", "4:3 (640x480)"}},
     {"Text language", "lang", {"ru", "en"}, {"Russian (NE)", "English"}},
@@ -191,8 +211,30 @@ static Opt opts[] = {
 };
 #define N_OPTS (int)(sizeof opts / sizeof *opts)
 
+/* The launcher's strings in Russian, when the menu language (opts[0]) says so. */
+static const char *const ru_strings[][2] = {
+    {"Play", "Играть"}, {"Options", "Настройки"}, {"A: select", "A: выбрать"}, {"Back", "Назад"},
+    {"Left/Right: change   B: back (saves sh3.ini)", "Влево/вправо: изменить   B: назад (сохранит sh3.ini)"},
+    {"Press A", "Нажмите A"}, {"Switch 2 port by squallsama", "Порт на Switch 2: squallsama"},
+    {"Menu language", "Язык меню"}, {"Resolution", "Разрешение"}, {"Text language", "Язык текста"},
+    {"Voice", "Озвучка"}, {"Game threads", "Потоки игры"}, {"Frame rate counter", "Счётчик FPS"},
+    {"Scene resolution", "Разрешение сцены"}, {"Anti-aliasing (UI)", "Сглаживание (меню)"},
+    {"Texture filtering", "Фильтрация текстур"}, {"VSync", "Вертикальная синхр."},
+    {"Auto", "Авто"}, {"Russian (NE)", "Русский (NE)"}, {"English", "Английский"},
+    {"English 2003", "Английская 2003"}, {"English 2012 (HD)", "Английская 2012 (HD)"},
+    {"Three cores", "Три ядра"}, {"One core", "Одно ядро"}, {"Off", "Выкл"}, {"On", "Вкл"},
+    {"Original (512)", "Исходное (512)"}, {"Anisotropic x16", "Анизотропная x16"},
+    {"Anisotropic x8", "Анизотропная x8"}, {"Anisotropic x4", "Анизотропная x4"},
+};
+static const char *tr(const char *s) {
+    if (opts[0].cur != 1) return s;
+    for (size_t i = 0; i < sizeof ru_strings / sizeof *ru_strings; i++)
+        if (!strcmp(s, ru_strings[i][0])) return ru_strings[i][1];
+    return s;
+}
+
 static int n_vals(const Opt *o) { int n = 0; while (n < 8 && o->vals[n]) n++; return n; }
-static const char *opt_name(const Opt *o) { return o->cur < 0 ? o->other : o->names[o->cur]; }
+static const char *opt_name(const Opt *o) { return o->cur < 0 ? o->other : tr(o->names[o->cur]); }
 
 /* The value after "key =" on an uncommented line, as the game's own parsers (sscanf " key = ") read it. */
 static int ini_value(const char *line, const char *key, char *val) {
@@ -315,25 +357,27 @@ static void draw_menu(int sel) {
     for (int i = 0; i < CW * CH; i++) canvas[i] = C_BG;
     if (logo_px) image(logo_px, logo_w, logo_h, (CW - 800) / 2, 170, 800, 800 * logo_h / logo_w);
     text_c(300, 32, C_DIM, "sh3-nx by cutarev");
-    text_c(350, 28, C_DIM, "Switch 2 port by squallsama");
-    for (int i = 0; i < 2; i++) text_c(470 + i * 70, 48, i == sel ? C_SEL : C_TEXT, items[i]);
-    text_c(680, 24, C_DIM, "A: select");
+    text_c(350, 28, C_DIM, tr("Switch 2 port by squallsama"));
+    for (int i = 0; i < 2; i++) text_c(470 + i * 70, 48, i == sel ? C_SEL : C_TEXT, tr(items[i]));
+    text_c(680, 24, C_DIM, tr("A: select"));
 }
 
 static void draw_options(int sel) {
     for (int i = 0; i < CW * CH; i++) canvas[i] = C_BG;
-    text_c(110, 56, C_TEXT, "Options");
-    const int step = N_OPTS + 1 > 9 ? 46 : 56, top = N_OPTS + 1 > 9 ? 165 : 190;  /* the rows fit above the hint */
+    text_c(110, 56, C_TEXT, tr("Options"));
+    /* the rows, Back with them, fit between the title and the hint; more of them, smaller text */
+    const int rows = N_OPTS + 1, top = rows > 9 ? 165 : 190, step = rows > 9 ? (655 - top) / rows : 56;
+    const int fs = step < 44 ? 32 : 36;
     for (int i = 0; i <= N_OPTS; i++) {
         int y = top + i * step;
         uint32_t c = i == sel ? C_SEL : C_TEXT;
-        if (i == N_OPTS) { text_c(y + 20, 36, c, "Back"); break; }
-        text(140, y, 36, c, opts[i].label);
-        char v[64];
+        if (i == N_OPTS) { text_c(y + 10, fs, c, tr("Back")); break; }
+        text(140, y, fs, c, tr(opts[i].label));
+        char v[96];
         snprintf(v, sizeof v, i == sel ? "< %s >" : "%s", opt_name(&opts[i]));
-        text(CW - 140 - text_w(36, v), y, 36, c, v);
+        text(CW - 140 - text_w(fs, v), y, fs, c, v);
     }
-    text_c(690, 24, C_DIM, "Left/Right: change   B: back (saves sh3.ini)");
+    text_c(690, 24, C_DIM, tr("Left/Right: change   B: back (saves sh3.ini)"));
 }
 
 /* Fades the canvas in from black, or out to black, then leaves it as it was. Input meanwhile is dropped. */
@@ -435,7 +479,7 @@ static void splash(const uint8_t *img, const uint8_t *end, Uint64 wait_ms, const
         t = SDL_GetTicks64() - t1;
         int k = t >= FADE_MS ? 256 : (int)(t * 256 / FADE_MS);  /* the text's colour from black up */
         memcpy(canvas, pic, sizeof pic);
-        text_c(CH - 40, 32, rgb(235 * k >> 8, 235 * k >> 8, 235 * k >> 8), "Press A");  /* the picture's corners are taken */
+        text_c(CH - 40, 32, rgb(235 * k >> 8, 235 * k >> 8, 235 * k >> 8), tr("Press A"));  /* the picture's corners are taken */
         present(canvas, CW, CH);
     }
     sound(SND_OK);
