@@ -4,6 +4,7 @@
 #include "../runtime/host.h"
 #include <math.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 
 /* The static CRT's memcpy (memmove semantics) and its second copy: their jump tables sit past the end
@@ -105,6 +106,8 @@ void sub_00495B60(void) {
     MEM8(0x897E3C) = done;
 }
 
+static int in_storeroom;  /* the hospital storeroom: the game's own 30 FPS (sub_00601CA0) */
+
 /* The frame interval (0x5F15E0): once a frame the game sets how many 1/60 s ticks a frame lasts, 1 (60 FPS),
  * 2 (30 FPS) or 3, and the game moves that many ticks a frame. As shipped, one late frame dropped it to 30 FPS
  * for a second, so it kept falling back to 30; with the FusionFix byte in patch_exe.py it stays at one tick,
@@ -140,6 +143,7 @@ void sub_005F15E0(void) {
     prev_sleep = slept;
     int own_mode = ((MEM32(0x70E66A0u) >> 5) & 1) || MEM8(0xBCC63Eu);
     sub_005F15E0_gen();
+    if (in_storeroom) target = 2;
     if (!own_mode) {
         MEM32(0xBCC630u) = (uint32_t)target;
         MEM32(0x72C7E8u) = (uint32_t)target;  /* what 0x41B260 sets: the ticks the frame wait waits for */
@@ -155,11 +159,13 @@ void sub_005F15E0(void) {
  * The cutscenes keep whole ticks, but their wait is Present's too: the game's own overshot by about 0.3 ms a
  * frame (16.95 ms, 59 FPS), and each frame now moves the game by the whole ticks of the time that passed.
  * framerate=native in sh3.ini keeps the game's own pacing everywhere. */
-static int variable_now(void) { return rt_variable_fps && MEM8(0x81FAB5) != 2; }
+/* The hospital storeroom (the mirror room, camera hu32.cam): its effects and sounds were timed for 30 FPS, so
+ * there the game keeps its own pacing at two ticks a frame (PC Fix's LimitFPSInStoreroom; sub_00601CA0). */
+static int variable_now(void) { return rt_variable_fps && MEM8(0x81FAB5) != 2 && !in_storeroom; }
 
 extern void sub_0041B2C0_gen(void);
 void sub_0041B2C0(void) {  /* the frame wait: an interval of 0 ticks returns at once */
-    rt_frame_variable = rt_variable_fps;
+    rt_frame_variable = rt_variable_fps && !in_storeroom;
     if (rt_frame_variable) MEM32(0x72C7E8u) = 0;
     sub_0041B2C0_gen();
 }
@@ -174,7 +180,7 @@ void sub_0060DA50(void) {
     const uint64_t now = rt_ticks();
     const double elapsed = prev ? (double)(now - prev) / (double)rt_ticks_per_sec() : 0.0;
     prev = now;
-    if (!rt_variable_fps) {
+    if (!rt_variable_fps || in_storeroom) {
         sub_0060DA50_gen();
         return;
     }
@@ -284,6 +290,43 @@ void sub_0048C290(void) {
 }
 #pragma GCC pop_options
 
+/* ---- fixes from Silent Hill 3 PC Fix 2.9.0 by Steam006 ----
+ * Found by reading what its Silent_Hill_3_PC_Fix.dll does to sh3.exe and done here the port's way. */
+#include "pcfix_text.h"
+int sh3_fog_complexity = 170, sh3_sh2_eggs = 1, sh3_low_health_cube = 1;  /* fog=, sh2eggs=, lowhealthcube= in sh3.ini */
+
+static int name_is(const char *path, const char *name) {
+    size_t lp = strlen(path), ln = strlen(name);
+    return lp >= ln && !strcasecmp(path + lp - ln, name) && (lp == ln || path[lp - ln - 1] == '/' || path[lp - ln - 1] == '\\');
+}
+
+/* int SH3ReadFile(handle, buffer, size) (0x601CA0): a file of the game's archives into memory. After it:
+ * the English text fixes (Hope House is Wish House, typos, a line the English sewer missed), each only where the
+ * text still has the original bytes, so a translation is left alone; and the storeroom's pacing switch. */
+extern void sub_00601CA0_gen(void);
+void sub_00601CA0(void) {
+    uint32_t handle = ARG(0), buf = ARG(1), size = ARG(2);
+    uint32_t fs = handle && buf && (int32_t)size > 0 ? guest_call(0x6068B0u, 1, &handle, 0) : 0;
+    sub_00601CA0_gen();
+    if (!fs || !MEM32(fs + 8)) return;
+    const char *name = GSTR(MEM32(fs + 8));
+    if (name_is(name, "hu32.cam")) in_storeroom = 1;
+    else if (name_is(name, "hu21.cam") || name_is(name, "sys_title.tex")) in_storeroom = 0;
+    for (size_t i = 0; i < sizeof text_fixes / sizeof *text_fixes; i++) {
+        const TextFix *t = &text_fixes[i];
+        if (t->off + t->len > size || !name_is(name, t->file)) continue;
+        if (!memcmp(GPTR(buf + t->off), t->orig, t->len)) memcpy(GPTR(buf + t->off), t->repl, t->len);
+    }
+}
+
+/* int fog_detail(texture) (0x4CB500): the width of a texture, from which the fog's complexity follows. PC Fix
+ * returns 170 instead, finer fog (FogComplexity); fog=0 in sh3.ini keeps the game's. */
+extern void sub_004CB500_gen(void);
+void sub_004CB500(void) {
+    sub_004CB500_gen();
+    if (sh3_fog_complexity > 0) g_eax = (uint32_t)sh3_fog_complexity;
+}
+
 /* Called once after sh3.exe is loaded: the variables tools/patch_exe.py points code at. */
 void game_init(void) {
     host_arena_commit(0x0EC00000u, 0x1000);
@@ -294,6 +337,8 @@ void game_init(void) {
     MEMF(0x0EC00004u) = inset > 0.5 ? (float)inset : 0.5f;
     rt_logo_left_x = inset > 0.5 ? (float)(inset - 0.5) : -0.5f;
     memcpy(GPTR(0x7214E4), pad_defaults, sizeof pad_defaults);
+    /* PC Fix's NewLowHealthWarning: the low health icon's table cleared, a small cube in its place */
+    if (sh3_low_health_cube) memset(GPTR(0x71FA40u), 0, 0x30);
 }
 
 /* Indirect calls and the dispatch table reach the generated bodies (sub_X_gen) of wrapped functions: calls
@@ -317,6 +362,8 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x0048C4E0u: return sub_0048C4E0;
     case 0x0048C290u: return sub_0048C290;
     case 0x0060DA50u: return sub_0060DA50;
+    case 0x00601CA0u: return sub_00601CA0;
+    case 0x004CB500u: return sub_004CB500;
     }
     return NULL;
 }

@@ -177,6 +177,11 @@ WINAPI(RegisterWindowMessageA, "RegisterWindowMessageA", 1) {
 #define HKEY_SH3 0x53483300u
 static uint32_t reg_open(uint32_t subkey, uint32_t out) {
     if (rt_trace) rt_log("  RegOpenKey(%s)", subkey ? GSTR(subkey) : "");
+    extern int sh3_sh2_eggs;  /* sh3.c: the game unlocks its Silent Hill 2 easter eggs when Silent Hill 2's key exists */
+    if (subkey && sh3_sh2_eggs && !strcasecmp(GSTR(subkey), "SOFTWARE\\Konami\\Silent Hill2")) {
+        MEM32(out) = HKEY_SH3 - 0x100;
+        return 0;
+    }
     if (!subkey || strcasecmp(GSTR(subkey), "SOFTWARE\\KONAMI\\SILENT HILL 3")) return 2;  /* ERROR_FILE_NOT_FOUND */
     MEM32(out) = HKEY_SH3;
     return 0;

@@ -177,7 +177,10 @@ static int scale_of(Res *s) {
 void res_scale_target(uint32_t obj) {
     Res *r = res_of(obj);
     int k = scene_scale();
-    if (!r || k < 2 || r->kind == RES_CUBE || r->w < 128 || r->h < 128) return;
+    if (!r || k < 2 || r->kind == RES_CUBE || r->w < 16 || r->h < 16) return;
+    /* the small ones (the status screen's 64x64, PC Fix's StatusScreenResolution) to at least 512 */
+    uint32_t side = r->w < r->h ? r->w : r->h;
+    if (side < 128) k = (int)((512 + side - 1) / side) > 16 ? 16 : (int)((512 + side - 1) / side);
     static int logged;
     if (!logged++) rt_log("render targets: drawn x%d", k);
     r->scale = k;
