@@ -65,6 +65,12 @@ static void pad_obj_fill(uint32_t inst, const PadObj *o) {
     memcpy(GPTR(inst + 12), "\xBF\xC7\x44\x45\x53\x54\x00\x00", 8);
     MEM32(inst + 20) = o->ofs;
     MEM32(inst + 24) = o->type;
+    /* the X and Y axes carry the rumble: SH3 creates its effects only for axes flagged DIDOI_FFACTUATOR, with
+     * DIDFT_FFACTUATOR in their type, and without one it never rumbles */
+    if (o->guid == 0xA36D02E0u || o->guid == 0xA36D02E1u) {
+        MEM32(inst + 24) |= 0x01000000u;  /* DIDFT_FFACTUATOR */
+        MEM32(inst + 28) = 0x1;           /* DIDOI_FFACTUATOR */
+    }
     snprintf(GPTR(inst + 32), 260, "%s", o->name);
 }
 

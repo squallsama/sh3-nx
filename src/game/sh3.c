@@ -205,8 +205,11 @@ void sub_0060DA50(void) {
     double frame_ticks = tick > 0 ? elapsed / tick : 1.0;
     if (frame_ticks < 0.01) frame_ticks = 0.01;
     if (frame_ticks > 3.0) frame_ticks = 3.0;  /* a long stall doesn't make the game jump ahead */
+    /* whole ticks rounded, the rest (within half a tick) carried: frames paced at 1/60 s are a tick each, where
+     * truncating sat on the edge and gave some frames two ticks and the next none, and the menus took one press
+     * twice */
     remainder += frame_ticks;
-    const int whole = (int)remainder;
+    const int whole = (int)floor(remainder + 0.5);
     remainder -= whole;
     MEM32(0x70E67C0u) = (uint32_t)whole;
     MEM32(0x70E67A4u) = (uint32_t)whole;
