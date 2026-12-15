@@ -6,14 +6,18 @@
 </picture>
 
 </div>
-<h1 align=center>Silent Hill 3 — Nintendo Switch port</h1>
+<h1 align=center>Silent Hill 3 — Nintendo Switch 2 port</h1>
 
-<p align=center><a href="https://discord.gg/H9yb3hSkvf"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?logo=discord&logoColor=white" alt="Discord"></a></p>
+<p align=center><b>v0.06-switch2</b></p>
 
-<p align=center><b>v0.06</b></p>
+A fork of [cutarev/sh3-nx](https://github.com/cutarev/sh3-nx), the native Nintendo Switch port of the PC version
+of **Silent Hill 3** by **cutarev**, brought to the **Nintendo Switch 2** by **squallsama**. It runs as homebrew
+under [kaiHEN](https://github.com/ouncebrew), with OpenGL from OunceVK, and adds 60 FPS gameplay, the FMVs,
+higher resolutions and anisotropic filtering (see [Switch 2 port](#switch-2-port-v006-switch2)). Everything
+else, from the recompiled game to the Windows layer and the launcher, is cutarev's work, described below as in
+the original repository.
 
-A native Nintendo Switch port of the PC version of **Silent Hill 3**, made the same way as
-[sh2-nx](https://github.com/cutarev/sh2-nx).
+The original port is made the same way as [sh2-nx](https://github.com/cutarev/sh2-nx).
 
 It's not an emulator. The game's x86 executable is statically recompiled to C ahead of time and the C is compiled
 for the Switch's ARM64 CPU. The Windows layer the game expects (Direct3D 8, DirectSound, DirectInput, kernel32...)
@@ -21,7 +25,7 @@ is reimplemented on top of SDL2 and OpenGL.
 
 > [!NOTE]
 > No game files are included. You need your own copy of the PC game; the NRO from
-> [Releases](https://github.com/cutarev/sh3-nx/releases), or one you build yourself
+> [Releases](https://github.com/squallsama/sh3-nx/releases), or one you build yourself
 > ([Building the NRO](#building-the-nro)), runs it.
 
 ## Features
@@ -35,6 +39,30 @@ is reimplemented on top of SDL2 and OpenGL.
 - **Controller**: Nintendo's layout (A confirms, B cancels), remappable in Options > Button Config.
 - **Shader cache**: shaders are compiled once and kept on the SD card, so areas only stutter the first time.
 - Also builds for Linux (x86-64), which is where most of the debugging happens.
+
+## Switch 2 port (v0.06-switch2)
+
+Built with [libounce](https://pkg.ouncebrew.org) for kaiHEN on the Switch 2; tested on a Switch 2 with kaiHEN
+and the Russian New Edition data. The Switch 1 build is not tested in this fork: for the Switch 1 use
+[cutarev/sh3-nx](https://github.com/cutarev/sh3-nx).
+
+- **Switch 2 runtime**: OpenGL from OunceVK (Zink over NVK) through libounce's `Switch2.cmake` toolchain. kaiHEN
+  ends the process on the memory mapping calls, so the guest memory is one block of heap memory, whose size is
+  found by trying (up to 2 GB, leaving room for the GPU driver). The timer reads `cntpct_el0`.
+- **60 FPS in gameplay**, flashlight and shadows included: the frame time of FusionFix (ThirteenAG) outside the
+  cutscenes, which keep the game's own pacing, a frame limiter, and a faster draw path (only changed uniforms
+  are uploaded, a GL state cache, one sampler object per state), with profile-guided optimization (`pgo/`).
+- **FMVs**: the `data/movie/*.000` files are decrypted with the game's own cipher and played with FFmpeg,
+  letterboxed, with their sound through the game's mixer. Any button skips a movie.
+- **Logos and credits** stay in the 4:3 area instead of being stretched (as in FusionFix).
+- **Resolution `auto`** (the default): 2560x1440 docked, downscaled to the TV, which works as supersampling,
+  and 1920x1080 in handheld mode. 4K is in the list too.
+- **Anisotropic filtering** (x16 by default) and **VSync off** by default: with VSync the cutscenes alternated
+  between 58 and 60 FPS. The game's timer and the frame limiter keep the pace.
+- **Sound** is mixed at 48 kHz with interpolation, so effects and ambience no longer sound grainy.
+- **Frame rate counter** (`fps=1`), and with `log=1` a line a second with the time the game code, the
+  Windows layer and the GPU take.
+- Two hot shadow volume functions run as native code instead of recompiled x87 code.
 
 ## v0.06
 
@@ -109,7 +137,8 @@ Known issues:
    ```
 
 3. Launch it from the homebrew menu in **title takeover** mode (hold **R** while starting an installed game). Not
-   from the album: applet mode does not give homebrew enough memory.
+   from the album: applet mode does not give homebrew enough memory. On the Switch 2, start hbmenu through
+   kaiHEN.
 
 Saves, settings and the shader cache are written next to the NRO.
 
@@ -145,11 +174,17 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 
 ## Settings
 
-`sh3.ini`, next to the NRO (every line is optional); the launcher's Options screen sets `resolution` and `cores`:
+`sh3.ini`, next to the NRO (every line is optional); the launcher's Options screen sets `resolution`, `cores`,
+`fps`, `aniso` and `vsync`:
 
 | Setting | Effect |
 | --- | --- |
-| `resolution=1280x720` | the default; `1920x1080` for docked play, `960x720` or `640x480` for the original 4:3 |
+| `resolution=auto` | the default: 2560x1440 docked, 1920x1080 in handheld mode. Or a size: `1280x720`, `1920x1080`, `2560x1440`, `3840x2160`, `960x720` or `640x480` for the original 4:3 |
+| `aniso=16` | anisotropic filtering, `16` (the default), `8`, `4` or `0` for off |
+| `vsync=0` | the default; `1` waits for the display's refresh |
+| `fps=1` | show the frame rate in a corner |
+| `framerate=native` | the game's own frame pacing everywhere, without the variable frame time |
+| `glthread=0` | turn off Mesa's GL thread |
 | `cores=1` | every game thread on one core, a fallback if the audio misbehaves |
 | `log=1` | write `sh3.log` next to the NRO, for bug reports (off by default: it costs an SD card write per line). Crashes always go to `sh3-crash.log` |
 | `trace=1` | with `log=1`, log every Windows call the game makes (very slow) |
@@ -174,6 +209,23 @@ tools/build-switch-local.sh             # the same with a local devkitPro instal
 cmake -S . -B build/linux -G Ninja && cmake --build build/linux    # Linux build
 build/linux/sh3 game
 ```
+
+### Switch 2
+
+Needs a devkitPro install with devkitA64, the portlibs `switch-sdl2`, `switch-mesa` and `switch-ffmpeg`, and
+libounce and OunceVK from [pkg.ouncebrew.org](https://pkg.ouncebrew.org) in the same tree. After
+`tools/regen.sh`:
+
+```sh
+export DEVKITPRO=/opt/devkitpro
+ulimit -s unlimited       # GCC can crash on the largest generated files otherwise
+cmake -S . -B build/switch2 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/libounce/cmake/Switch2.cmake -DSH3_PGO=USE
+cmake --build build/switch2 -j 6     # -> build/switch2/sh3-nx.nro
+```
+
+`-DSH3_PGO=USE` uses the profile in `pgo/` (recorded with `-DSH3_PGO=GEN`, which saves it to
+`sdmc:/switch/sh3-nx/pgo/` while you play). Leave it out for a plain build.
 
 ## How it works
 
@@ -206,6 +258,12 @@ Switch too (`log=1`). `tools/fuzz.py` checks the lifter's instruction semantics 
 
 ## Credits
 
+- **[cutarev](https://github.com/cutarev)**: [sh3-nx](https://github.com/cutarev/sh3-nx), the Switch port this
+  fork is built on.
+- **[squallsama](https://github.com/squallsama)**: the Switch 2 port.
+- **[ouncebrew](https://github.com/ouncebrew)**: kaiHEN, libounce and OunceVK.
+- **[FFmpeg](https://ffmpeg.org)** (devkitPro's switch-ffmpeg): the FMV decoder.
+- **FusionFix** by ThirteenAG: the variable frame time and the logo fix, ported.
 - **Konami and Team Silent**: creators of Silent Hill 3. This is an unofficial, fan-made port with no affiliation.
 - **[WidescreenFixesPack](https://github.com/ThirteenAG/WidescreenFixesPack)** by ThirteenAG (MIT): the widescreen
   fix.
@@ -218,3 +276,4 @@ Switch too (`log=1`). `tools/fuzz.py` checks the lifter's instruction semantics 
 
 Silent Hill is a trademark of Konami. This project is not affiliated with Konami. This repository contains no assets
 or program code from the original game; users must provide their own copy. Running homebrew requires custom firmware.
+The Switch 2 NRO links FFmpeg statically; its source and build scripts are those of devkitPro's `switch-ffmpeg`.

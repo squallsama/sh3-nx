@@ -42,7 +42,7 @@ if(NINTENDO_SWITCH)
   # FFmpeg (devkitPro's switch-ffmpeg) decodes the FMVs (src/win32/movie.c).
   target_link_libraries(sh3 PRIVATE avformat avcodec swscale swresample avutil dav1d bz2 z
                         SDL2 EGL glapi drm_nouveau stdc++ pthread m)
-  nx_generate_nacp(sh3.nacp NAME "Silent Hill 3" AUTHOR "sh3-nx" VERSION "0.06-switch2")
+  nx_generate_nacp(sh3.nacp NAME "Silent Hill 3" AUTHOR "cutarev, squallsama" VERSION "0.06-switch2")
   nx_create_nro(sh3 OUTPUT sh3-nx.nro NACP sh3.nacp NOICON)
 else()
   # GL is loaded at run time through SDL (src/d3d8/gl.c), so nothing links libGL.

@@ -310,7 +310,8 @@ static void draw_menu(int sel) {
     static const char *items[] = {"Play", "Options"};
     for (int i = 0; i < CW * CH; i++) canvas[i] = C_BG;
     if (logo_px) image(logo_px, logo_w, logo_h, (CW - 800) / 2, 170, 800, 800 * logo_h / logo_w);
-    text_c(320, 32, C_DIM, "sh3-nx");
+    text_c(300, 32, C_DIM, "sh3-nx by cutarev");
+    text_c(350, 28, C_DIM, "Switch 2 port by squallsama");
     for (int i = 0; i < 2; i++) text_c(470 + i * 70, 48, i == sel ? C_SEL : C_TEXT, items[i]);
     text_c(680, 24, C_DIM, "A: select");
 }
