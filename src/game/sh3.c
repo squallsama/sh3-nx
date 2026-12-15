@@ -5,6 +5,7 @@
 #include <math.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <ctype.h>
 
 /* The static CRT's memcpy (memmove semantics) and its second copy: their jump tables sit past the end
@@ -288,6 +289,40 @@ void sub_0048C290(void) {
     }
     g_esp += 4;
 }
+/* ---- D3DX's vector and matrix routines, native ----
+ * D3DX reaches them through a table it fills for the CPU it finds (0x6487AA); these are the routines it puts
+ * there, done in the same order: each x87 operation rounded to float (the game runs the FPU at 24 bits), no fused
+ * multiply-adds, so the results are the same bits. 32 and 10 million calls in a profiled run. */
+
+/* D3DXVECTOR4 *D3DXVec3Transform(out, const D3DXVECTOR3 *v, const D3DXMATRIX *m) (stub 0x62A874, 0x6483A7) */
+void sub_0062A874(void) {
+    const uint32_t out = MEM32(g_esp + 4), v = MEM32(g_esp + 8), m = MEM32(g_esp + 12);
+    const float x = MEMF(v), y = MEMF(v + 4), z = MEMF(v + 8);
+    float r[4];
+    for (int c = 0; c < 4; c++)
+        r[c] = ((x * MEMF(m + 4 * c) + y * MEMF(m + 16 + 4 * c)) + z * MEMF(m + 32 + 4 * c)) + MEMF(m + 48 + 4 * c);
+    for (int c = 0; c < 4; c++) MEMF(out + 4 * c) = r[c];
+    g_eax = out;
+    g_esp += 16;  /* ret 0xC */
+}
+
+/* D3DXMATRIX *D3DXMatrixMultiply(out, const D3DXMATRIX *a, const D3DXMATRIX *b) (stub 0x62AF9C, 0x648639):
+ * out[i][j] = (a[i][0] b[0][j] + a[i][2] b[2][j]) + (a[i][1] b[1][j] + a[i][3] b[3][j]); out may be a or b. */
+void sub_0062AF9C(void) {
+    const uint32_t out = MEM32(g_esp + 4), a = MEM32(g_esp + 8), b = MEM32(g_esp + 12);
+    float A[16], B[16], R[16];
+    memcpy(A, GPTR(a), sizeof A);
+    memcpy(B, GPTR(b), sizeof B);
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            const float p0 = A[4 * i] * B[j], p1 = A[4 * i + 1] * B[4 + j], p2 = A[4 * i + 2] * B[8 + j],
+                        p3 = A[4 * i + 3] * B[12 + j];
+            R[4 * i + j] = (p0 + p2) + (p1 + p3);
+        }
+    memcpy(GPTR(out), R, sizeof R);
+    g_eax = out;
+    g_esp += 16;  /* ret 0xC */
+}
 #pragma GCC pop_options
 
 /* ---- fixes from Silent Hill 3 PC Fix 2.9.0 by Steam006 ----
@@ -300,6 +335,60 @@ static int name_is(const char *path, const char *name) {
     return lp >= ln && !strcasecmp(path + lp - ln, name) && (lp == ln || path[lp - ln - 1] == '/' || path[lp - ln - 1] == '\\');
 }
 
+/* ---- replacement files (replace/ next to the NRO) ----
+ * A file of the game's archives is read from replace/ when it is there, at any size: replace/<name as the game names
+ * it> (data/pic/... and so on) or replace/<file name>. Textures, models, text and sounds can be modded without
+ * rebuilding the archives (as PC Fix's ReplaceFiles). The archive file object (CreateFileStructClass, 0x6068F0)
+ * keeps its read position at +0x10 and its size at +0x14, which the game sizes its buffer by. */
+static char replace_path[16][256];  /* per file object slot (its byte at +4): the replacement, or "" */
+static int replace_slot(uint32_t fs) { uint32_t i = MEM8(fs + 4); return i < 16 ? (int)i : -1; }
+
+extern void sub_006068F0_gen(void);
+void sub_006068F0(void) {  /* file object for an archive file name, or 0 */
+    sub_006068F0_gen();
+    uint32_t fs = g_eax;
+    int slot = fs ? replace_slot(fs) : -1;
+    if (slot < 0) return;
+    replace_path[slot][0] = 0;
+    static int have_dir = -1;  /* no replace/ folder: no lookups while areas load */
+    struct stat st;
+    if (have_dir < 0) have_dir = stat("replace", &st) == 0 && S_ISDIR(st.st_mode);
+    if (!have_dir || !MEM32(fs + 8)) return;
+    const char *name = GSTR(MEM32(fs + 8)), *base = strrchr(name, '/');
+    const char *b2 = strrchr(name, '\\');
+    if (!base || (b2 && b2 > base)) base = b2;
+    base = base ? base + 1 : name;
+    char p[256];
+    for (int pass = 0; pass < 2; pass++) {
+        snprintf(p, sizeof p, "replace/%s", pass ? base : name);
+        for (char *c = p; *c; c++) if (*c == '\\') *c = '/';
+        if (stat(p, &st) == 0 && S_ISREG(st.st_mode)) {
+            snprintf(replace_path[slot], sizeof replace_path[slot], "%s", p);
+            rt_log("replace: %s from %s (%lld bytes, was %u)", name, p, (long long)st.st_size, MEM32(fs + 0x14));
+            MEM32(fs + 0x14) = (uint32_t)st.st_size;
+            return;
+        }
+    }
+}
+
+/* Reads a replaced file's bytes at the object's position; 1 if the file object has a replacement. */
+static int replace_read(uint32_t fs, uint32_t buf, uint32_t size) {
+    int slot = replace_slot(fs);
+    if (slot < 0 || !replace_path[slot][0]) return 0;
+    uint32_t pos = MEM32(fs + 0x10), total = MEM32(fs + 0x14), n = 0;
+    FILE *f = fopen(replace_path[slot], "rb");
+    if (f && pos < total) {
+        if (size > total - pos) size = total - pos;
+        fseek(f, pos, SEEK_SET);
+        n = (uint32_t)fread(GPTR(buf), 1, size, f);
+        MEM32(fs + 0x10) = pos + n;
+    }
+    if (f) fclose(f);
+    g_eax = n;
+    g_esp += 4;  /* ret: cdecl */
+    return 1;
+}
+
 /* int SH3ReadFile(handle, buffer, size) (0x601CA0): a file of the game's archives into memory. After it:
  * the English text fixes (Hope House is Wish House, typos, a line the English sewer missed), each only where the
  * text still has the original bytes, so a translation is left alone; and the storeroom's pacing switch. */
@@ -307,7 +396,7 @@ extern void sub_00601CA0_gen(void);
 void sub_00601CA0(void) {
     uint32_t handle = ARG(0), buf = ARG(1), size = ARG(2);
     uint32_t fs = handle && buf && (int32_t)size > 0 ? guest_call(0x6068B0u, 1, &handle, 0) : 0;
-    sub_00601CA0_gen();
+    if (!fs || !replace_read(fs, buf, size)) sub_00601CA0_gen();
     if (!fs || !MEM32(fs + 8)) return;
     const char *name = GSTR(MEM32(fs + 8));
     if (name_is(name, "hu32.cam")) in_storeroom = 1;
@@ -363,6 +452,9 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x0048C290u: return sub_0048C290;
     case 0x0060DA50u: return sub_0060DA50;
     case 0x00601CA0u: return sub_00601CA0;
+    case 0x006068F0u: return sub_006068F0;
+    case 0x0062A874u: return sub_0062A874;
+    case 0x0062AF9Cu: return sub_0062AF9C;
     case 0x004CB500u: return sub_004CB500;
     }
     return NULL;

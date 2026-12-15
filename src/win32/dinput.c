@@ -157,7 +157,9 @@ static void rumble(uint32_t mag, uint32_t dur_us) {
     uint32_t ms = dur_us == 0xFFFFFFFFu || dur_us == 0 ? 0xFFFFFFFFu : (dur_us + 999) / 1000;
     if (ms > 10000) ms = 10000;  /* "infinite" effects are refreshed by Start or stopped explicitly */
     uint16_t v = (uint16_t)(mag > 10000 ? 0xFFFF : mag * 0xFFFFu / 10000);
-    SDL_GameControllerRumble(c, v, v, mag ? ms : 0);
+    int r = SDL_GameControllerRumble(c, v, v, mag ? ms : 0);
+    static int logged;
+    if (mag && !logged++) rt_log("rumble: first effect, magnitude %u for %u ms -> %s", mag, ms, r == 0 ? "ok" : SDL_GetError());
 }
 
 /* Reads a DIEFFECT: duration, gain and the magnitude from the type-specific block
