@@ -394,6 +394,24 @@ METHOD(dev_Present, 5) {
     Uint64 st_t0 = SDL_GetPerformanceCounter();
     SDL_GL_SwapWindow(rt_window);
     {
+        /* Frames that skipped the game's wait (sh3.c) are capped at 60 here: an early frame sleeps until its slot,
+         * a late one goes on at once and the next slot counts from it. */
+        static uint64_t next;
+        const uint64_t tf = rt_ticks_per_sec(), period = tf / 60;
+        uint64_t now = rt_ticks();
+        if (rt_frame_variable) {
+            if (next && now < next) {
+                uint64_t ns = (next - now) * 1000000000ull / tf;
+                struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
+                nanosleep(&ts, NULL);
+                rt_sleep_ticks += rt_ticks() - now;
+                now = next;
+            }
+            next = (next && now - next < period) ? next + period : now + period;
+        } else
+            next = 0;
+    }
+    {
         Uint64 st_t1 = SDL_GetPerformanceCounter(), hz = SDL_GetPerformanceFrequency();
         st_swap += st_t1 - st_t0;
         if (st_prev) {
@@ -500,17 +518,20 @@ METHOD(dev_BeginScene, 1) { return 0; }
 METHOD(dev_EndScene, 1) { return 0; }
 
 static void apply_viewport_scissor(int scissor);
+static void cs_colormask(uint32_t cw);
+static void cs_depthmask(int on);
+static void cs_stencilmask(uint32_t m);
 
 METHOD(dev_Clear, 7) {
     uint32_t flags = ARG(3), c = ARG(4);
     GLbitfield mask = 0;
     if (flags & 1) {
         glClearColor((c >> 16 & 255) / 255.f, (c >> 8 & 255) / 255.f, (c & 255) / 255.f, (c >> 24) / 255.f);
-        glColorMask(1, 1, 1, 1);
+        cs_colormask(15);
         mask |= GL_COLOR_BUFFER_BIT;
     }
-    if ((flags & 2) && dev->ds) { glClearDepth(f32(ARG(5))); glDepthMask(1); mask |= GL_DEPTH_BUFFER_BIT; }
-    if ((flags & 4) && dev->ds) { glClearStencil(ARG(6)); glStencilMask(0xFF); mask |= GL_STENCIL_BUFFER_BIT; }
+    if ((flags & 2) && dev->ds) { glClearDepth(f32(ARG(5))); cs_depthmask(1); mask |= GL_DEPTH_BUFFER_BIT; }
+    if ((flags & 4) && dev->ds) { glClearStencil(ARG(6)); cs_stencilmask(0xFF); mask |= GL_STENCIL_BUFFER_BIT; }
     apply_viewport_scissor(1);
     if (ARG(1) && ARG(2))
         for (uint32_t i = 0; i < ARG(1); i++) {
@@ -731,38 +752,92 @@ static void apply_viewport_scissor(int scissor) {
     else glDisable(GL_SCISSOR_TEST);
 }
 
+/* ---- GL state cache ----
+ * The draw path sets the whole pipeline state before each draw (about 350 a frame); each GL call costs a driver
+ * call, so a setting is only passed on when it differs from what GL already has. Nothing else in the port changes
+ * these states (the scissor stays outside the cache). */
+enum { EN_DEPTH, EN_BLEND, EN_CULL, EN_STENCIL, EN_POFF, EN_DCLAMP, EN_N };
+static const GLenum en_cap[EN_N] = {GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE, GL_STENCIL_TEST, GL_POLYGON_OFFSET_FILL,
+                                    GL_DEPTH_CLAMP};
+static struct {
+    uint8_t en[EN_N];  /* 0 unknown, 1 on, 2 off */
+    uint32_t depthfunc, depthmask, bsrc, bdst, beq, front, cullface, sfunc, sref, sfmask, sfail, szfail, spass, smask;
+    uint32_t colormask, polymode;
+    float poff;
+    int init;
+} gs;
+static void gs_reset(void) {
+    memset(&gs, 0xFF, sizeof gs);
+    memset(gs.en, 0, sizeof gs.en);
+    gs.init = 1;
+}
+static void cs_enable(int i, int on) {
+    if (!gs.init) gs_reset();
+    uint8_t want = on ? 1 : 2;
+    if (gs.en[i] == want) return;
+    if (on) glEnable(en_cap[i]); else glDisable(en_cap[i]);
+    gs.en[i] = want;
+}
+#define CS_SET(field, value, call) do { uint32_t v_ = (value); if (!gs.init) gs_reset(); if (gs.field != v_) { gs.field = v_; call; } } while (0)
+static void cs_colormask(uint32_t cw) {
+    CS_SET(colormask, cw & 15, glColorMask(cw & 1, (cw >> 1) & 1, (cw >> 2) & 1, (cw >> 3) & 1));
+}
+static void cs_depthmask(int on) { CS_SET(depthmask, on != 0, glDepthMask(on != 0)); }
+static void cs_stencilmask(uint32_t m) { CS_SET(smask, m, glStencilMask(m)); }
+
 static void apply_render_states(void) {
     uint32_t *rs = dev->rs;
     apply_viewport_scissor(0);
-    if (rs[7] && dev->ds) { glEnable(GL_DEPTH_TEST); glDepthFunc(cmp_func(rs[23])); }
-    else glDisable(GL_DEPTH_TEST);
-    glDepthMask(rs[14] && dev->ds);
+    if (rs[7] && dev->ds) {
+        cs_enable(EN_DEPTH, 1);
+        CS_SET(depthfunc, cmp_func(rs[23]), glDepthFunc(cmp_func(rs[23])));
+    } else cs_enable(EN_DEPTH, 0);
+    cs_depthmask(rs[14] && dev->ds);
     if (rs[27]) {
-        glEnable(GL_BLEND);
+        cs_enable(EN_BLEND, 1);
         uint32_t s = rs[19], d = rs[20];
         if (s == 12) { s = 5; d = 6; }        /* BOTHSRCALPHA */
         else if (s == 13) { s = 6; d = 5; }   /* BOTHINVSRCALPHA */
-        glBlendFuncSeparate(blend_factor(s), blend_factor(d), blend_factor(s), blend_factor(d));
+        if (gs.bsrc != s || gs.bdst != d) {
+            gs.bsrc = s;
+            gs.bdst = d;
+            glBlendFuncSeparate(blend_factor(s), blend_factor(d), blend_factor(s), blend_factor(d));
+        }
         static const GLenum op[] = {GL_FUNC_ADD, GL_FUNC_ADD, GL_FUNC_SUBTRACT, GL_FUNC_REVERSE_SUBTRACT, GL_MIN, GL_MAX};
-        glBlendEquation(rs[171] < 6 ? op[rs[171]] : GL_FUNC_ADD);
-    } else glDisable(GL_BLEND);
-    if (rs[22] == 1) glDisable(GL_CULL_FACE);
+        GLenum eq = rs[171] < 6 ? op[rs[171]] : GL_FUNC_ADD;
+        CS_SET(beq, eq, glBlendEquation(eq));
+    } else cs_enable(EN_BLEND, 0);
+    if (rs[22] == 1) cs_enable(EN_CULL, 0);
     else {
-        glEnable(GL_CULL_FACE);
-        glFrontFace(GL_CW);
-        glCullFace(rs[22] == 2 ? GL_FRONT : GL_BACK);  /* CULL_CW drops clockwise (front) faces */
+        cs_enable(EN_CULL, 1);
+        CS_SET(front, GL_CW, glFrontFace(GL_CW));
+        GLenum cf = rs[22] == 2 ? GL_FRONT : GL_BACK;  /* CULL_CW drops clockwise (front) faces */
+        CS_SET(cullface, cf, glCullFace(cf));
     }
     if (rs[52] && dev->ds) {
-        glEnable(GL_STENCIL_TEST);
-        glStencilFunc(cmp_func(rs[56]), rs[57], rs[58]);
-        glStencilOpSeparate(GL_FRONT_AND_BACK, stencil_op(rs[53]), stencil_op(rs[54]), stencil_op(rs[55]));
-        glStencilMask(rs[59]);
-    } else glDisable(GL_STENCIL_TEST);
-    uint32_t cw = rs[168];
-    glColorMask(cw & 1, (cw >> 1) & 1, (cw >> 2) & 1, (cw >> 3) & 1);
-    glPolygonMode(GL_FRONT_AND_BACK, rs[8] == 1 ? GL_POINT : rs[8] == 2 ? GL_LINE : GL_FILL);
-    if (rs[47]) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(0, -(float)rs[47]); }  /* ZBIAS */
-    else glDisable(GL_POLYGON_OFFSET_FILL);
+        cs_enable(EN_STENCIL, 1);
+        if (gs.sfunc != cmp_func(rs[56]) || gs.sref != rs[57] || gs.sfmask != rs[58]) {
+            gs.sfunc = cmp_func(rs[56]);
+            gs.sref = rs[57];
+            gs.sfmask = rs[58];
+            glStencilFunc(cmp_func(rs[56]), rs[57], rs[58]);
+        }
+        if (gs.sfail != rs[53] || gs.szfail != rs[54] || gs.spass != rs[55]) {
+            gs.sfail = rs[53];
+            gs.szfail = rs[54];
+            gs.spass = rs[55];
+            glStencilOpSeparate(GL_FRONT_AND_BACK, stencil_op(rs[53]), stencil_op(rs[54]), stencil_op(rs[55]));
+        }
+        cs_stencilmask(rs[59]);
+    } else cs_enable(EN_STENCIL, 0);
+    cs_colormask(rs[168]);
+    GLenum pm = rs[8] == 1 ? GL_POINT : rs[8] == 2 ? GL_LINE : GL_FILL;
+    CS_SET(polymode, pm, glPolygonMode(GL_FRONT_AND_BACK, pm));
+    if (rs[47]) {  /* ZBIAS */
+        cs_enable(EN_POFF, 1);
+        float off = -(float)rs[47];
+        if (gs.poff != off) { gs.poff = off; glPolygonOffset(0, off); }
+    } else cs_enable(EN_POFF, 0);
 }
 
 static GLenum prim_mode(uint32_t t) {
@@ -781,8 +856,10 @@ static uint32_t prim_verts(uint32_t t, uint32_t n) {
 
 /* Vertex attribute locations: D3DVSDE numbering for the fixed pipeline (0 position, 1 blend weights,
  * 2 blend indices, 3 normal, 4 point size, 5 diffuse, 6 specular, 7-14 texcoords); v# for shaders. */
+static uint32_t attr_on, attr_want;  /* arrays enabled in GL, and wanted by the draw being set up */
 static void attrib(int loc, int type, GLsizei stride, uintptr_t off) {
-    glEnableVertexAttribArray(loc);
+    attr_want |= 1u << loc;
+    if (!(attr_on >> loc & 1)) { glEnableVertexAttribArray(loc); attr_on |= 1u << loc; }
     switch (type) {
     case 0: case 1: case 2: case 3: glVertexAttribPointer(loc, type + 1, GL_FLOAT, 0, stride, (void *)off); break;
     case 4: glVertexAttribPointer(loc, GL_BGRA, GL_UNSIGNED_BYTE, 1, stride, (void *)off); break;  /* D3DCOLOR */
@@ -794,8 +871,17 @@ static void attrib(int loc, int type, GLsizei stride, uintptr_t off) {
 
 /* Sets up attributes for stream 0 (FVF) or the declaration's streams. base: GL buffer offsets of each
  * stream's vertex 0; up_stride: stride for DrawPrimitiveUP. Returns 1 when vertices are pretransformed. */
+static int setup_attribs_body(const uintptr_t *base, const GLuint *bufs, uint32_t up_stride, int *present);
 static int setup_attribs(const uintptr_t *base, const GLuint *bufs, uint32_t up_stride, int *present) {
-    for (int i = 0; i < 16; i++) { glDisableVertexAttribArray(i); present[i] = 0; }
+    attr_want = 0;
+    int rhw = setup_attribs_body(base, bufs, up_stride, present);
+    for (uint32_t off = attr_on & ~attr_want, i = 0; off; off >>= 1, i++)
+        if (off & 1) glDisableVertexAttribArray(i);
+    attr_on = attr_want;
+    return rhw;
+}
+static int setup_attribs_body(const uintptr_t *base, const GLuint *bufs, uint32_t up_stride, int *present) {
+    for (int i = 0; i < 16; i++) present[i] = 0;
     if (dev->vs < 0xF0000000u) {
         uint32_t fvf = dev->vs, stride = up_stride ? up_stride : dev->stride[0], off = 0;
         if (!bufs[0]) return 0;
@@ -836,12 +922,30 @@ static int setup_attribs(const uintptr_t *base, const GLuint *bufs, uint32_t up_
     return 0;
 }
 
+unsigned gl_tex_epoch;
 static void bind_textures(void) {
+    static GLuint bound[MAX_STAGES];
+    static GLenum bound_target[MAX_STAGES];
+    static int active = -1;
+    static unsigned seen_epoch = ~0u;
     for (int s = 0; s < MAX_STAGES; s++) {
-        glActiveTexture(GL_TEXTURE0 + s);
         Res *t = res_of(dev->tex[s]);
-        if (t) res_upload_dirty(t);
-        glBindTexture(t && t->kind == RES_CUBE ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, t ? t->tex : 0);
+        if (t) {
+            if (active != s) { glActiveTexture(GL_TEXTURE0 + s); active = s; }
+            res_upload_dirty(t);  /* binds on the active unit when it uploads */
+        }
+        if (seen_epoch != gl_tex_epoch) {  /* a bind outside this cache: what each unit holds is unknown */
+            memset(bound, 0xFF, sizeof bound);
+            seen_epoch = gl_tex_epoch;
+        }
+        GLenum target = t && t->kind == RES_CUBE ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+        GLuint id = t ? t->tex : 0;
+        if (bound[s] != id || bound_target[s] != target) {
+            if (active != s) { glActiveTexture(GL_TEXTURE0 + s); active = s; }
+            glBindTexture(target, id);
+            bound[s] = id;
+            bound_target[s] = target;
+        }
     }
 }
 
@@ -852,7 +956,7 @@ static void draw_setup(const uintptr_t *base, const GLuint *bufs, uint32_t up_st
     int rhw = setup_attribs(base, bufs, up_stride, present);
     /* Screen-space vertices are never clipped by depth in D3D; UI quads sit at z = 0 or 1 exactly,
      * which nouveau's rounding pushes just outside the clip volume. */
-    if (rhw) glEnable(GL_DEPTH_CLAMP); else glDisable(GL_DEPTH_CLAMP);
+    cs_enable(EN_DCLAMP, rhw);
     shader_bind_for_draw(rhw, dev->vs, present);
 }
 

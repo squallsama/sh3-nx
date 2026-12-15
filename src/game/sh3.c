@@ -142,6 +142,55 @@ void sub_005F15E0(void) {
     }
 }
 
+/* ---- variable frame time (ThirteenAG's SilentHill3.FusionFix, System.ixx) ----
+ * The game moves in 1/60 s ticks and waits (0x41B2C0) for a whole number of them each frame, so a frame that
+ * needs a little over 16.7 ms is shown at 30 FPS. Out of the in-engine cutscenes (0x81FAB5 == 2, whose animation,
+ * camera and voices were timed for the native pacing) the wait is skipped and each frame moves the game by the
+ * time that really passed, in fractions of a tick, which nearly all of the game reads as a float (fTicks); the
+ * whole-tick counters still add up to the real time. Present paces those frames to 60 (d3d8.c).
+ * framerate=native in sh3.ini keeps the game's own pacing everywhere. */
+static int variable_now(void) { return rt_variable_fps && MEM8(0x81FAB5) != 2; }
+
+extern void sub_0041B2C0_gen(void);
+void sub_0041B2C0(void) {  /* the frame wait: an interval of 0 ticks returns at once */
+    rt_frame_variable = variable_now();
+    if (rt_frame_variable) MEM32(0x72C7E8u) = 0;
+    sub_0041B2C0_gen();
+}
+
+/* void set_ticks(int count) (0x60DA50): the frame's whole ticks in; out the tick count (0x70E67C0, copy
+ * 0x70E67A4), the ticks as a float (0x70E67A8, copy 0x70E67B4), the frame's seconds (0x70E67AC) and its rate
+ * (0x70E67C4). */
+extern void sub_0060DA50_gen(void);
+void sub_0060DA50(void) {
+    static uint64_t prev;
+    static double remainder;
+    const uint64_t now = rt_ticks();
+    const double elapsed = prev ? (double)(now - prev) / (double)rt_ticks_per_sec() : 0.0;
+    prev = now;
+    if (!variable_now()) {
+        remainder = 0.0;
+        sub_0060DA50_gen();
+        return;
+    }
+    ARG(0) = 1;  /* the debug pause and the 50 Hz mode decide as before */
+    sub_0060DA50_gen();
+    if (MEMF(0x70E67A8u) <= 0.0f) return;  /* paused */
+    const double tick = MEMF(0x70E67ACu);  /* one tick in seconds: 1/60, or 1/50 in the 50 Hz mode */
+    double frame_ticks = tick > 0 ? elapsed / tick : 1.0;
+    if (frame_ticks < 0.01) frame_ticks = 0.01;
+    if (frame_ticks > 3.0) frame_ticks = 3.0;  /* a long stall doesn't make the game jump ahead */
+    remainder += frame_ticks;
+    const int whole = (int)remainder;
+    remainder -= whole;
+    MEM32(0x70E67C0u) = (uint32_t)whole;
+    MEM32(0x70E67A4u) = (uint32_t)whole;
+    MEMF(0x70E67A8u) = (float)frame_ticks;
+    MEMF(0x70E67B4u) = (float)frame_ticks;
+    MEMF(0x70E67ACu) = (float)(frame_ticks * tick);
+    MEMF(0x70E67C4u) = (float)(1.0 / (frame_ticks * tick));
+}
+
 /* Called once after sh3.exe is loaded: the variables tools/patch_exe.py points code at. */
 void game_init(void) {
     host_arena_commit(0x0EC00000u, 0x1000);
@@ -165,6 +214,8 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x00401ED8u: return sub_00401ED8;
     case 0x00495B60u: return sub_00495B60;
     case 0x005F15E0u: return sub_005F15E0;
+    case 0x0041B2C0u: return sub_0041B2C0;
+    case 0x0060DA50u: return sub_0060DA50;
     }
     return NULL;
 }

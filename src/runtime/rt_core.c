@@ -42,6 +42,7 @@ uint64_t rt_ticks_per_sec(void) {
 #endif
 }
 int rt_show_fps;  /* fps=1 in sh3.ini: frame rate in the corner (d3d8.c) */
+int rt_variable_fps = 1, rt_frame_variable;
 char rt_game_dir[512] = ".";
 
 #ifdef __SWITCH__
@@ -486,6 +487,8 @@ static void read_ini(void) {
         if (sscanf(line, " cores = %u", &a) == 1) cores = a;
         if (sscanf(line, " trace = %u", &a) == 1) rt_trace = a;
         if (sscanf(line, " fps = %u", &a) == 1) rt_show_fps = a;
+        char word[16];
+        if (sscanf(line, " framerate = %15s", word) == 1) rt_variable_fps = strcmp(word, "native") != 0;
 #ifdef __SWITCH__
         if (sscanf(line, " log = %u", &a) == 1) log_on = a;
 #endif

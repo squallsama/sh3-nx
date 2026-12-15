@@ -38,6 +38,8 @@ typedef struct Res {
 } Res;
 
 /* Work per frame, logged once a second with log=1 (dev_Present): where a slow frame goes. */
+extern unsigned gl_tex_epoch;  /* bumped by every glBindTexture outside bind_textures (d3d8.c) */
+
 typedef struct D3dStats {
     uint32_t draws, up_draws, vb_uploads, tex_uploads, readbacks, programs;
     uint64_t up_bytes, vb_bytes, tex_bytes, up_ticks;

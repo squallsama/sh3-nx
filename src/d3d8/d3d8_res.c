@@ -171,7 +171,7 @@ static void gl_ensure(Res *t) {
     const Fmt *f = fmt_info(t->fmt);
     GLenum target = t->kind == RES_CUBE ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
     glGenTextures(1, &t->tex);
-    glBindTexture(target, t->tex);
+    gl_tex_epoch++, glBindTexture(target, t->tex);
     uint32_t levels = t->kind == RES_SURFACE ? 1 : t->levels;
     glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, levels - 1);
     glTexParameteriv(target, GL_TEXTURE_SWIZZLE_RGBA, f->swz);
@@ -196,7 +196,7 @@ static void upload_level(Res *t, Res *s) {
     GLenum target = face_target(t, s->face);
     d3d_stats.tex_uploads++;
     d3d_stats.tex_bytes += s->size;
-    glBindTexture(t->kind == RES_CUBE ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, t->tex);
+    gl_tex_epoch++, glBindTexture(t->kind == RES_CUBE ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, t->tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (f->block) glCompressedTexSubImage2D(target, s->level, 0, 0, s->w, s->h, f->ifmt, s->size, GPTR(s->mem));
     else if (s->fmt == FMT_P8) {
@@ -256,7 +256,7 @@ static GLuint spare_depth(uint32_t w, uint32_t h) {
     static uint32_t sw, sh;
     if (!tex || sw != w || sh != h) {
         if (!tex) glGenTextures(1, &tex);
-        glBindTexture(GL_TEXTURE_2D, tex);
+        gl_tex_epoch++, glBindTexture(GL_TEXTURE_2D, tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
         sw = w;
         sh = h;
@@ -308,7 +308,7 @@ void res_snapshot_front(void) {  /* called by Present with the back buffer bound
         front_w = bb->w;
         front_h = bb->h;
         glGenTextures(1, &front_tex);
-        glBindTexture(GL_TEXTURE_2D, front_tex);
+        gl_tex_epoch++, glBindTexture(GL_TEXTURE_2D, front_tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, front_w, front_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -375,7 +375,7 @@ uint32_t res_copy_rects(uint32_t src_o, uint32_t rects, uint32_t n, uint32_t dst
                        GPTR(src->mem + (r[1] / div + y) * src->pitch + r[0] / div * bpp), w / div * bpp);
             mark_dirty(dst);
         } else {         /* guest copy into a render target */
-            glBindTexture(GL_TEXTURE_2D, surface_tex(dst));
+            gl_tex_epoch++, glBindTexture(GL_TEXTURE_2D, surface_tex(dst));
             glPixelStorei(GL_UNPACK_ROW_LENGTH, src->w);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTexSubImage2D(GL_TEXTURE_2D, dst->level, dx, dy, w, h, f->gfmt, f->type,
@@ -437,7 +437,7 @@ static uint32_t unlock_surface(Res *s) {
     if (s->parent || !s->is_rt) mark_dirty(s);
     else {  /* a locked render target: push the guest copy back */
         const Fmt *f = fmt_info(s->fmt);
-        glBindTexture(GL_TEXTURE_2D, surface_tex(s));
+        gl_tex_epoch++, glBindTexture(GL_TEXTURE_2D, surface_tex(s));
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s->w, s->h, f->gfmt, f->type, GPTR(s->mem));
     }
