@@ -65,12 +65,9 @@ static void pad_obj_fill(uint32_t inst, const PadObj *o) {
     memcpy(GPTR(inst + 12), "\xBF\xC7\x44\x45\x53\x54\x00\x00", 8);
     MEM32(inst + 20) = o->ofs;
     MEM32(inst + 24) = o->type;
-    /* the X and Y axes carry the rumble: SH3 creates its effects only for axes flagged DIDOI_FFACTUATOR, with
-     * DIDFT_FFACTUATOR in their type, and without one it never rumbles */
-    if (o->guid == 0xA36D02E0u || o->guid == 0xA36D02E1u) {
-        MEM32(inst + 24) |= 0x01000000u;  /* DIDFT_FFACTUATOR */
-        MEM32(inst + 28) = 0x1;           /* DIDOI_FFACTUATOR */
-    }
+    /* the X and Y axes carry the rumble: SH3 creates its effects only for axes flagged DIDOI_FFACTUATOR, and
+     * without one it never rumbles (their type stays: the game matches its axes by it) */
+    if (o->guid == 0xA36D02E0u || o->guid == 0xA36D02E1u) MEM32(inst + 28) = 0x1;  /* DIDOI_FFACTUATOR */
     snprintf(GPTR(inst + 32), 260, "%s", o->name);
 }
 
@@ -164,6 +161,13 @@ static void rumble(uint32_t mag, uint32_t dur_us) {
     uint32_t ms = dur_us == 0xFFFFFFFFu || dur_us == 0 ? 0xFFFFFFFFu : (dur_us + 999) / 1000;
     if (ms > 10000) ms = 10000;  /* "infinite" effects are refreshed by Start or stopped explicitly */
     uint16_t v = (uint16_t)(mag > 10000 ? 0xFFFF : mag * 0xFFFFu / 10000);
+    /* the game sets its effects' parameters every frame: the pad hears only changes, and a long one again
+     * before it runs out */
+    static uint16_t last_v = 0xFFFF;
+    static uint32_t last_ms, last_t;
+    uint32_t now = SDL_GetTicks();
+    if (v == last_v && ms == last_ms && (!v || now - last_t < (ms > 1000 ? ms - 500 : ms))) return;
+    last_v = v, last_ms = ms, last_t = now;
     int r = SDL_GameControllerRumble(c, v, v, mag ? ms : 0);
     static int logged;
     if (mag && !logged++) rt_log("rumble: first effect, magnitude %u for %u ms -> %s", mag, ms, r == 0 ? "ok" : SDL_GetError());
@@ -177,7 +181,7 @@ static void eff_read(uint32_t e, uint32_t p, uint32_t flags) {
     uint32_t gain = (flags & 4) ? MEM32(p + 16) : 10000;          /* DIEP_GAIN */
     if (gain > 10000 || !(flags & 4)) gain = 10000;
     uint32_t cb = MEM32(p + 44), ts = MEM32(p + 48);
-    if ((flags & 0x200) && ts && cb >= 4) {                        /* DIEP_TYPESPECIFICPARAMS */
+    if ((flags & 0x100) && ts && cb >= 4) {                        /* DIEP_TYPESPECIFICPARAMS */
         int32_t m;
         if (EFF_GUID(e) == 0x13541C21u && cb >= 8) {               /* ramp: the stronger end */
             int32_t a = (int32_t)MEM32(ts), b = (int32_t)MEM32(ts + 4);
