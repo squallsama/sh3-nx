@@ -674,7 +674,7 @@ static Res *level_of(Res *t, int face, uint32_t l) { return l < t->levels ? res_
 
 static uint32_t lock_surface(Res *s, uint32_t locked, uint32_t rect) {
     if (!s) return D3DERR_INVALIDCALL;
-    if ((s->is_rt || s->is_depth) && copies_logged < 60) {
+    if ((s->is_rt || s->is_depth) && s->w > 1 && copies_logged < 60) {
         copies_logged++;
         char a[96];
         rt_log("lock: %s%s (frame %d)", res_desc(s, a, sizeof a), rect ? " (a rect)" : "", rt_frame);

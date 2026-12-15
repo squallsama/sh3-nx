@@ -360,11 +360,14 @@ static void fps_draw(int ww, int wh) {
 }
 
 static void trace_pass(const char *what);
+static void fsig_frame_end(void);
+static void fsig_quad(uint32_t data, uint32_t n, uint32_t stride);
 METHOD(dev_Present, 5) {
     int ww, wh;
     SDL_GL_GetDrawableSize(rt_window, &ww, &wh);
     Res *bb = res_of(dev->backbuffer);
     if (d3d_trace_now()) trace_pass("Present");
+    fsig_frame_end();
     res_msaa_resolve();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, dev->fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bb->tex, 0);
@@ -516,6 +519,40 @@ METHOD(dev_CreateDepthStencilSurface, 6) {
     return 0;
 }
 METHOD(dev_CreateImageSurface, 5) { MEM32(ARG(4)) = res_surface(ARG(1), ARG(2), ARG(3), 0, 0); return 0; }
+/* ---- frame signatures (log=1) ----
+ * Each frame's render target changes, viewports and the first screen-space quads drawn into targets (position and
+ * texture coordinates of the first and last vertex, the stage 0 texture's size): logged when it differs from the
+ * last frame's, so the effects and transitions show up without logging every frame. */
+#include <stdarg.h>
+static char fsig[4096], fsig_last[4096];
+static int fsig_n, fsig_pass_draws, fsig_logged;
+static void fsig_add(const char *fmt, ...) {
+    if (fsig_n > (int)sizeof fsig - 256) return;
+    va_list ap;
+    va_start(ap, fmt);
+    fsig_n += vsnprintf(fsig + fsig_n, sizeof fsig - fsig_n, fmt, ap);
+    va_end(ap);
+}
+static void fsig_quad(uint32_t data, uint32_t n, uint32_t stride) {
+    if (dev->rt == dev->backbuffer || fsig_pass_draws++ >= 3) return;
+    if (dev->vs >= 0xF0000000u || (dev->vs & 0xE) != 4 || n < 2 || stride < 24) { fsig_add(" draw"); return; }
+    uint32_t t = 16 + (dev->vs & 0x40 ? 4 : 0) + (dev->vs & 0x80 ? 4 : 0);
+    uint32_t a = data, b = data + (n - 1) * stride;
+    Res *tx = res_of(dev->tex[0]);
+    fsig_add(" quad[%.2f,%.2f uv %.4f,%.4f .. %.2f,%.2f uv %.4f,%.4f tex %ux%u]", MEMF(a), MEMF(a + 4),
+             t + 8 <= stride ? MEMF(a + t) : -1.f, t + 8 <= stride ? MEMF(a + t + 4) : -1.f, MEMF(b), MEMF(b + 4),
+             t + 8 <= stride ? MEMF(b + t) : -1.f, t + 8 <= stride ? MEMF(b + t + 4) : -1.f, tx ? tx->w : 0, tx ? tx->h : 0);
+}
+static void fsig_frame_end(void) {
+    if (strcmp(fsig, fsig_last) && fsig_logged < 400) {
+        rt_log("frame %d:%s", rt_frame, fsig);
+        memcpy(fsig_last, fsig, sizeof fsig);
+        fsig_logged++;
+    }
+    fsig_n = 0;
+    fsig[0] = 0;
+}
+
 int d3d_trace_until = -1;  /* set by the first copies (d3d8_res.c): the frames around them are traced too */
 int d3d_trace_now(void) { return rt_frame % 1800 == 600 || rt_frame <= d3d_trace_until; }  /* one frame every 30 s, from 10 s in */
 static void trace_pass(const char *what) {
@@ -525,6 +562,12 @@ static void trace_pass(const char *what) {
     last = n;
 }
 METHOD(dev_SetRenderTarget, 3) {
+    {
+        Res *nr = res_of(ARG(1) ? ARG(1) : dev->rt);
+        if (nr == res_of(dev->backbuffer)) fsig_add(" | BB");
+        else fsig_add(" | RT %ux%u", nr->w, nr->h);
+        fsig_pass_draws = 0;
+    }
     if (d3d_trace_now()) {
         Res *nr = res_of(ARG(1) ? ARG(1) : dev->rt);
         char what[128];
@@ -621,6 +664,7 @@ METHOD(dev_SetViewport, 2) {
     uint32_t v = ARG(1);
     dev->vp_x = MEM32(v); dev->vp_y = MEM32(v + 4); dev->vp_w = MEM32(v + 8); dev->vp_h = MEM32(v + 12);
     dev->vp_minz = MEMF(v + 16); dev->vp_maxz = MEMF(v + 20);
+    fsig_add(" vp %g,%g %gx%g", dev->vp_x, dev->vp_y, dev->vp_w, dev->vp_h);
     MARK(vp);
     return 0;
 }
@@ -1083,6 +1127,7 @@ METHOD(dev_DrawPrimitiveUP, 5) {
     Uint64 t0 = SDL_GetPerformanceCounter();
     uint32_t n = prim_verts(ARG(1), ARG(2)), stride = ARG(4);
     if (n <= 64) mark_logo_left(ARG(3), n, stride);
+    fsig_quad(ARG(3), n, stride);
     up_upload(ARG(3), n * stride);
     uintptr_t base[16] = {0};
     GLuint bufs[16] = {dev->stream_buf};
