@@ -438,6 +438,11 @@ METHOD(dev_Present, 5) {
                 double sleeps = (rt_sleep_ticks - sl_prev) * 1000.0 / tf / 60;
                 rt_log("frame split: %.2f ms = game code %.2f + port %.2f + Sleep %.2f (render thread %p, per frame)",
                        total, total - bridges, bridges - sleeps, sleeps, (void *)pthread_self());
+                extern uint64_t sh3_time_shadow, sh3_time_clip;
+                static uint64_t sh_prev, cl_prev;
+                rt_log("frame split: shadow volumes %.2f ms, clipper %.2f ms (inside game code, per frame)",
+                       (sh3_time_shadow - sh_prev) * 1000.0 / tf / 60, (sh3_time_clip - cl_prev) * 1000.0 / tf / 60);
+                sh_prev = sh3_time_shadow, cl_prev = sh3_time_clip;
             }
             br_prev = rt_bridge_ticks;
             sl_prev = rt_sleep_ticks;

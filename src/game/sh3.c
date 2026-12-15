@@ -107,6 +107,22 @@ void sub_00495B60(void) {
     MEM8(0x897E3C) = done;
 }
 
+/* with log=1: the time the shadow volume builder (0x48E140) and the clipper (0x48C5B0) take, callees included,
+ * logged with the frame split (d3d8.c) */
+uint64_t sh3_time_shadow, sh3_time_clip;
+extern void sub_0048E140_gen(void);
+void sub_0048E140(void) {
+    const uint64_t t = rt_ticks();
+    sub_0048E140_gen();
+    sh3_time_shadow += rt_ticks() - t;
+}
+extern void sub_0048C5B0_gen(void);
+void sub_0048C5B0(void) {
+    const uint64_t t = rt_ticks();
+    sub_0048C5B0_gen();
+    sh3_time_clip += rt_ticks() - t;
+}
+
 static int in_storeroom;  /* the hospital storeroom: the game's own 30 FPS (sub_00601CA0) */
 
 /* The frame interval (0x5F15E0): once a frame the game sets how many 1/60 s ticks a frame lasts, 1 (60 FPS),
@@ -475,6 +491,8 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x00404B40u: return sub_00404B40;
     case 0x0048C4E0u: return sub_0048C4E0;
     case 0x0048C290u: return sub_0048C290;
+    case 0x0048E140u: return sub_0048E140;
+    case 0x0048C5B0u: return sub_0048C5B0;
     case 0x0060DA50u: return sub_0060DA50;
     case 0x00601CA0u: return sub_00601CA0;
     case 0x006068F0u: return sub_006068F0;
