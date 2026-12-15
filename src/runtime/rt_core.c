@@ -475,7 +475,7 @@ void launcher_run(void);  /* src/d3d8/launcher.c */
 /* sh3.ini in the game folder: resolution=WxH (default 1280x720), cores=1 to keep the guest threads on one
  * core, trace=1 to log every bridged call, log=1 to write sh3.log on the Switch. */
 uint32_t rt_res_w = 1280, rt_res_h = 720;
-int rt_aniso = 16, rt_vsync;
+int rt_aniso = 16, rt_vsync, rt_msaa = 4;
 /* resolution=auto (also when the file has no resolution): on the Switch 2 docked, 2560x1440 drawn and shown
  * on the TV's picture scaled down, which smooths the edges; handheld, the screen's 1920x1080. */
 static void auto_resolution(void) {
@@ -501,6 +501,7 @@ static void read_ini(void) {
         char res[16];
         if (sscanf(line, " resolution = %15s", res) == 1 && !strcmp(res, "auto")) auto_resolution();
         if (sscanf(line, " aniso = %u", &a) == 1) rt_aniso = a > 16 ? 16 : (int)a;
+        if (sscanf(line, " msaa = %u", &a) == 1) rt_msaa = a > 8 ? 8 : (int)a;
         if (sscanf(line, " vsync = %u", &a) == 1) rt_vsync = a != 0;
         if (sscanf(line, " cores = %u", &a) == 1) cores = a;
         if (sscanf(line, " trace = %u", &a) == 1) rt_trace = a;
@@ -513,7 +514,7 @@ static void read_ini(void) {
     }
     if (ini) fclose(ini);
     host_use_single_core(cores >= 3 ? -1 : 0);
-    rt_log("settings: %ux%u, anisotropic %d, vsync %d, frame rate %s", rt_res_w, rt_res_h, rt_aniso, rt_vsync,
+    rt_log("settings: %ux%u, msaa %d, anisotropic %d, vsync %d, frame rate %s", rt_res_w, rt_res_h, rt_msaa, rt_aniso, rt_vsync,
            rt_variable_fps ? "variable" : "native");
 }
 

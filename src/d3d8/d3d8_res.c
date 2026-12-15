@@ -264,8 +264,95 @@ static GLuint spare_depth(uint32_t w, uint32_t h) {
     return tex;
 }
 
+/* ---- MSAA on the back buffer (msaa= in sh3.ini) ----
+ * The back buffer is drawn into multisampled renderbuffers of its size, color and depth-stencil, and resolved into
+ * its texture before anything reads that: Present, a copy or lock, another target (whose depth may be the auto
+ * depth: it gets the resolved depth too). The other render targets stay single-sampled. A write into the texture
+ * around the renderbuffers (a copy to the back buffer, a locked one) turns MSAA off until the next full clear. */
+static GLuint ms_fbo, ms_color, ms_depth, ms_resolve_fbo;
+static uint32_t ms_w, ms_h;
+static int ms_samples, ms_bound, ms_dirty, ms_stale, ms_failed, ms_depth_on;
+void gl_state_invalidate(void);  /* d3d8.c */
+
+static int ms_ready(Res *bb) {
+    if (rt_msaa < 2 || ms_failed) return 0;
+    if (ms_fbo && ms_w == bb->w && ms_h == bb->h) return 1;
+    if (!ms_fbo) {
+        GLint max = 0;
+        glGetIntegerv(GL_MAX_SAMPLES, &max);
+        ms_samples = rt_msaa < max ? rt_msaa : max;
+        if (ms_samples < 2) { ms_failed = 1; rt_log("msaa: not available (max samples %d)", max); return 0; }
+        glGenFramebuffers(1, &ms_fbo);
+        glGenFramebuffers(1, &ms_resolve_fbo);
+        glGenRenderbuffers(1, &ms_color);
+        glGenRenderbuffers(1, &ms_depth);
+    }
+    ms_w = bb->w;
+    ms_h = bb->h;
+    glBindRenderbuffer(GL_RENDERBUFFER, ms_color);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, ms_samples, GL_RGBA8, ms_w, ms_h);
+    glBindRenderbuffer(GL_RENDERBUFFER, ms_depth);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, ms_samples, GL_DEPTH24_STENCIL8, ms_w, ms_h);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, ms_fbo);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, ms_color);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, ms_depth);
+    GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (st != GL_FRAMEBUFFER_COMPLETE) {
+        rt_log("msaa: framebuffer incomplete %04X, off", st);
+        ms_failed = 1;
+        return 0;
+    }
+    rt_log("msaa: %d samples at %ux%u", ms_samples, ms_w, ms_h);
+    ms_stale = 1;  /* the texture has the image until the next full clear */
+    return 0;
+}
+
+void res_msaa_resolve(void) {
+    if (!ms_dirty) return;
+    ms_dirty = 0;
+    int depth_on = ms_depth_on;
+    ms_depth_on = 0;
+    Res *bb = res_of(dev->backbuffer), *ad = res_of(dev->autodepth);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, ms_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, ms_resolve_fbo);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface_tex(bb), 0);
+    GLbitfield bits = GL_COLOR_BUFFER_BIT;
+    GLuint depth = depth_on && ad && ad->w == bb->w && ad->h == bb->h ? surface_tex(ad) : 0;
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
+    if (depth) bits |= GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
+    glDisable(GL_SCISSOR_TEST);
+    glBlitFramebuffer(0, 0, ms_w, ms_h, 0, 0, ms_w, ms_h, bits, GL_NEAREST);
+    gl_state_invalidate();
+    glBindFramebuffer(GL_FRAMEBUFFER, ms_bound ? ms_fbo : dev->fbo);
+}
+
+/* A write into the back buffer's texture around the renderbuffers: keep what was drawn, then MSAA waits for a
+ * full clear. */
+static void ms_written(Res *s) {
+    if (!ms_fbo || s != res_of(dev->backbuffer)) return;
+    ms_stale = 1;
+}
+
+int res_msaa_clear(int depth) {
+    if (!ms_stale || dev->rt != dev->backbuffer || (dev->ds && !depth)) return 0;
+    Res *bb = res_of(dev->backbuffer);
+    if (dev->vp_x != 0 || dev->vp_y != 0 || dev->vp_w < bb->w || dev->vp_h < bb->h) return 0;
+    ms_stale = 0;
+    res_bind_targets();
+    return ms_bound;
+}
+
 void res_bind_targets(void) {
     Res *rt = res_of(dev->rt), *ds = res_of(dev->ds);
+    if (dev->rt == dev->backbuffer && ms_ready(rt) && !ms_stale) {
+        glBindFramebuffer(GL_FRAMEBUFFER, ms_fbo);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, ds ? ms_depth : 0);
+        ms_bound = ms_dirty = 1;
+        ms_depth_on |= ds != NULL;
+        return;
+    }
+    if (ms_bound) { ms_bound = 0; res_msaa_resolve(); }
     GLuint depth = ds ? surface_tex(ds) : 0;
     int depth_level = ds ? ds->level : 0;
     if (ds && (ds->w < rt->w || ds->h < rt->h)) {
@@ -282,6 +369,7 @@ void res_bind_targets(void) {
 
 /* Reads a render target back into the surface's guest copy, for locks of rendered images. */
 static void readback(Res *s) {
+    if (s == res_of(dev->backbuffer)) res_msaa_resolve();
     const Fmt *f = fmt_info(s->fmt);
     d3d_stats.readbacks++;
     if (!s->mem) s->mem = galloc(s->size);
@@ -292,7 +380,7 @@ static void readback(Res *s) {
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, s->w, s->h, f->gfmt, f->type, GPTR(s->mem));
     glDeleteFramebuffers(1, &fb);
-    glBindFramebuffer(GL_FRAMEBUFFER, dev->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, ms_bound ? ms_fbo : dev->fbo);
 }
 
 /* The last presented frame. Direct3D's front buffer is what was last shown, not the back buffer the game has
@@ -324,6 +412,7 @@ void res_snapshot_front(void) {  /* called by Present with the back buffer bound
 /* GetFrontBuffer: the last presented image into an A8R8G8B8 image surface. */
 uint32_t res_read_front(uint32_t dst_o) {
     Res *src = res_of(dev->backbuffer), *dst = res_of(dst_o);
+    res_msaa_resolve();
     if (!dst || !dst->mem || dst->fmt != FMT_A8R8G8B8) return D3DERR_INVALIDCALL;
     GLuint fb;
     glGenFramebuffers(1, &fb);
@@ -346,6 +435,8 @@ uint32_t res_read_front(uint32_t dst_o) {
 uint32_t res_copy_rects(uint32_t src_o, uint32_t rects, uint32_t n, uint32_t dst_o, uint32_t points) {
     Res *src = res_of(src_o), *dst = res_of(dst_o);
     if (src->fmt != dst->fmt && !(src->is_rt && dst->is_rt)) return D3DERR_INVALIDCALL;
+    if (src == res_of(dev->backbuffer) || dst == res_of(dev->backbuffer)) res_msaa_resolve();
+    ms_written(dst);
     int32_t whole[4] = {0, 0, (int32_t)src->w, (int32_t)src->h};
     if (!n) n = 1;
     for (uint32_t i = 0; i < n; i++) {
@@ -383,6 +474,7 @@ uint32_t res_copy_rects(uint32_t src_o, uint32_t rects, uint32_t n, uint32_t dst
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         }
     }
+    if (ms_bound && dst == res_of(dev->backbuffer)) res_bind_targets();
     return 0;
 }
 
@@ -437,6 +529,8 @@ static uint32_t unlock_surface(Res *s) {
     if (s->parent || !s->is_rt) mark_dirty(s);
     else {  /* a locked render target: push the guest copy back */
         const Fmt *f = fmt_info(s->fmt);
+        ms_written(s);
+        if (ms_bound && s == res_of(dev->backbuffer)) res_bind_targets();
         gl_tex_epoch++, glBindTexture(GL_TEXTURE_2D, surface_tex(s));
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, s->w, s->h, f->gfmt, f->type, GPTR(s->mem));

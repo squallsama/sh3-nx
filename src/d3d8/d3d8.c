@@ -363,6 +363,7 @@ METHOD(dev_Present, 5) {
     int ww, wh;
     SDL_GL_GetDrawableSize(rt_window, &ww, &wh);
     Res *bb = res_of(dev->backbuffer);
+    res_msaa_resolve();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, dev->fbo);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bb->tex, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -525,6 +526,7 @@ static void cs_stencilmask(uint32_t m);
 METHOD(dev_Clear, 7) {
     uint32_t flags = ARG(3), c = ARG(4);
     GLbitfield mask = 0;
+    if ((flags & 1) && !(ARG(1) && ARG(2))) res_msaa_clear((flags & 2) != 0);
     if (flags & 1) {
         glClearColor((c >> 16 & 255) / 255.f, (c >> 8 & 255) / 255.f, (c & 255) / 255.f, (c >> 24) / 255.f);
         cs_colormask(15);

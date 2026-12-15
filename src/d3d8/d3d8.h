@@ -89,6 +89,8 @@ uint32_t res_surface(uint32_t w, uint32_t h, uint32_t fmt, int is_rt, int is_dep
 uint32_t res_buffer(int kind, uint32_t size, uint32_t usage, uint32_t fmt_or_fvf, uint32_t pool);
 void res_upload_dirty(Res *t);   /* pushes locked texture levels to GL before a draw samples them */
 void res_bind_targets(void);     /* attaches dev->rt / dev->ds to the FBO */
+void res_msaa_resolve(void);     /* the multisampled back buffer into its texture, before it is read */
+int res_msaa_clear(int depth);   /* a full clear of the back buffer: MSAA again after a write around it */
 /* CopyRects: surface rectangles to another surface (guest copies, then GL). */
 uint32_t res_copy_rects(uint32_t src, uint32_t rects, uint32_t n, uint32_t dst, uint32_t points);
 void res_snapshot_front(void);  /* keeps the presented frame for GetFrontBuffer */
