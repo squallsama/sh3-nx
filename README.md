@@ -49,16 +49,23 @@ and the Russian New Edition data. The Switch 1 build is not tested in this fork:
 - **Switch 2 runtime**: OpenGL from OunceVK (Zink over NVK) through libounce's `Switch2.cmake` toolchain. kaiHEN
   ends the process on the memory mapping calls, so the guest memory is one block of heap memory, whose size is
   found by trying (up to 2 GB, leaving room for the GPU driver). The timer reads `cntpct_el0`.
+- **The 3D scene at up to 4 times its resolution**: the game draws its whole scene into a 512x512 render target
+  and stretches it over the screen, so it looked like a 512-pixel image at any resolution. Its render targets are
+  now drawn 2, 3 or 4 times bigger (Options > Scene resolution; by default x3, 1536x1536, at 1080p and x4,
+  2048x2048, at 1440p), while the game still sees their original size.
 - **60 FPS in gameplay**, flashlight and shadows included: the frame time of FusionFix (ThirteenAG) outside the
-  cutscenes, which keep the game's own pacing, a frame limiter, and a faster draw path (only changed uniforms
-  are uploaded, a GL state cache, one sampler object per state), with profile-guided optimization (`pgo/`).
+  cutscenes, a frame limiter, and a faster draw path (only changed uniforms are uploaded, a GL state cache, one
+  sampler object per state), with profile-guided optimization (`pgo/`). The cutscenes keep whole ticks but are
+  paced by the port's limiter too, a steady 60 where the game's own wait ran at 59.
 - **FMVs**: the `data/movie/*.000` files are decrypted with the game's own cipher and played with FFmpeg,
-  letterboxed, with their sound through the game's mixer. Any button skips a movie.
+  letterboxed, with their sound through the game's mixer. Any button skips a movie. The opening
+  (`data/movie/op.000`), which the PC release never played (its slot points at `data/arc.000`), plays at start-up.
 - **Logos and credits** stay in the 4:3 area instead of being stretched (as in FusionFix).
 - **Resolution `auto`** (the default): 2560x1440 docked, downscaled to the TV, which works as supersampling,
   and 1920x1080 in handheld mode. 4K is in the list too.
-- **Anisotropic filtering** (x16 by default) and **VSync off** by default: with VSync the cutscenes alternated
-  between 58 and 60 FPS. The game's timer and the frame limiter keep the pace.
+- **Anisotropic filtering** (x16 by default) and **VSync off** by default; the frame limiter keeps the pace.
+- **MSAA** for the back buffer (Options > Anti-aliasing (UI), off by default): it only reaches the interface,
+  since the scene arrives as one textured quad.
 - **Sound** is mixed at 48 kHz with interpolation, so effects and ambience no longer sound grainy.
 - **Frame rate counter** (`fps=1`), and with `log=1` a line a second with the time the game code, the
   Windows layer and the GPU take.
@@ -175,12 +182,14 @@ to move and turn, Space for action, Return / Escape to confirm / cancel.
 ## Settings
 
 `sh3.ini`, next to the NRO (every line is optional); the launcher's Options screen sets `resolution`, `cores`,
-`fps`, `aniso` and `vsync`:
+`fps`, `rtscale`, `msaa`, `aniso` and `vsync`:
 
 | Setting | Effect |
 | --- | --- |
 | `resolution=auto` | the default: 2560x1440 docked, 1920x1080 in handheld mode. Or a size: `1280x720`, `1920x1080`, `2560x1440`, `3840x2160`, `960x720` or `640x480` for the original 4:3 |
+| `rtscale=auto` | the scene's render targets drawn `2`, `3` or `4` times bigger, or `1` for the original 512x512; `auto` (the default) is x2 at 720p, x3 at 1080p and x4 at 1440p and above |
 | `aniso=16` | anisotropic filtering, `16` (the default), `8`, `4` or `0` for off |
+| `msaa=0` | MSAA samples for the back buffer (the interface): `0` (the default), `2`, `4` or `8` |
 | `vsync=0` | the default; `1` waits for the display's refresh |
 | `fps=1` | show the frame rate in a corner |
 | `framerate=native` | the game's own frame pacing everywhere, without the variable frame time |
