@@ -213,6 +213,12 @@ void sub_0060DA50(void) {
     double frame_ticks = tick > 0 ? elapsed / tick : 1.0;
     if (frame_ticks < 0.01) frame_ticks = 0.01;
     if (frame_ticks > 3.0) frame_ticks = 3.0;  /* a long stall doesn't make the game jump ahead */
+    /* a frame within 3% of a whole tick count is exactly that many ticks, as the game's own pacing gives: the
+     * menus took one press twice with ticks of 1.003 */
+    {
+        const double n = floor(frame_ticks + 0.5);
+        if (n >= 1 && fabs(frame_ticks - n) < 0.03 * n) frame_ticks = n;
+    }
     /* whole ticks rounded, the rest (within half a tick) carried: frames paced at 1/60 s are a tick each, where
      * truncating sat on a tick's edge and gave some frames two ticks and the next none, and the menus took one
      * press twice */
