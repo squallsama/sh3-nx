@@ -907,6 +907,18 @@ METHOD(dev_DrawIndexedPrimitive, 6) {
 static void up_upload(uint32_t data, uint32_t bytes) {
     d3d_stats.up_draws++;
     d3d_stats.up_bytes += bytes;
+    /* Who in the game draws large batches of its own vertices (the noise filter, shadows): each caller once,
+     * by return address, with log=1. */
+    static uint32_t seen[64], n_seen;
+    uint32_t from = MEM32(g_esp);
+    if (bytes >= 4096 && n_seen < 64) {
+        uint32_t i = 0;
+        while (i < n_seen && seen[i] != from) i++;
+        if (i == n_seen) {
+            seen[n_seen++] = from;
+            rt_log("big UP draw: %u bytes from %08X", bytes, from);
+        }
+    }
     glBindBuffer(GL_ARRAY_BUFFER, dev->stream_buf);
     glBufferData(GL_ARRAY_BUFFER, bytes, GPTR(data), GL_STREAM_DRAW);
 }
