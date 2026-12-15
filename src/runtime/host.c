@@ -3,6 +3,7 @@
 #include "host.h"
 #include "rt.h"
 #include <pthread.h>
+#include <string.h>
 #ifdef __SWITCH__
 #include <switch.h>
 #include <malloc.h>
@@ -93,15 +94,42 @@ void host_thread_resume(HostThread *t) {
     mutexUnlock(&t->m);
 }
 
-/* ---- the guest window: 4 GB of address space, memory mapped in as the guest needs it ----
- * Heap memory is aliased as code memory (svcMapProcessCodeMemory), which may then be mapped at any
- * address of the window (svcMapProcessMemory); the same sequence the NFSMW port uses. */
+/* ---- the guest window: 4 GB of address space, memory mapped in as the guest needs it ---- */
 #define WINDOW (1ull << 32)
 #define CHUNK_ALIGN 0x200000u
 static uint8_t *window;
-
+#ifdef __SWITCH2__
+/* kaiHEN starts the NRO in the place of a title whose syscall mask has the memory mapping calls
+ * (svcMapProcessCodeMemory, svcMapProcessMemory, svcSetProcessMemoryPermission) masked, and a masked
+ * call ends the process instead of failing. The window is therefore one block of plain heap memory,
+ * as in LostOdysseyRecomp's Switch 2 build: guest addresses are offsets into it and committing only
+ * zeroes. The GPU driver allocates from the same heap, so the window is at most 2 GB (the exe image
+ * below 0x08000000 and 1.75 GB of guest heap from 0x10000000) and leaves at least 1 GB free. */
+extern char *fake_heap_start, *fake_heap_end;
+static uint64_t window_size;
+void *host_arena_reserve(void) {
+    static const uint64_t sizes[] = {2ull << 30, 3ull << 29, 5ull << 28, 1ull << 30, 3ull << 28};
+    const unsigned n = sizeof sizes / sizeof *sizes;
+    uint64_t heap = (uint64_t)(fake_heap_end - fake_heap_start);
+    for (unsigned i = 0; i < n && !window; i++)
+        if (sizes[i] + (1ull << 30) <= heap || i == n - 1)
+            if ((window = memalign(CHUNK_ALIGN, sizes[i]))) window_size = sizes[i];
+    if (!window) rt_fatal("cannot allocate the guest window (heap %llu MB)", (unsigned long long)(heap >> 20));
+    rt_log("guest window: %llu MB of a %llu MB heap at %p", (unsigned long long)(window_size >> 20),
+           (unsigned long long)(heap >> 20), (void *)window);
+    return window;
+}
+void host_arena_commit(uint32_t va, uint32_t len) {
+    uint64_t lo = va & ~0xFFFu, hi = ((uint64_t)va + len + 0xFFFu) & ~0xFFFull;
+    if (hi > window_size)
+        rt_fatal("out of guest memory: %08X+%X is past the %llu MB window", (unsigned)lo, (unsigned)(hi - lo),
+                 (unsigned long long)(window_size >> 20));
+    memset(window + lo, 0, hi - lo);
+}
+#else
+/* Heap memory is aliased as code memory (svcMapProcessCodeMemory), which may then be mapped at any
+ * address of the window (svcMapProcessMemory); the same sequence the NFSMW port uses. */
 static Handle proc(void) { return envGetOwnProcessHandle(); }
-
 void *host_arena_reserve(void) {
     virtmemLock();
     window = virtmemFindAslr(WINDOW, CHUNK_ALIGN);
@@ -126,6 +154,7 @@ void host_arena_commit(uint32_t va, uint32_t len) {
     if (R_FAILED(rc)) rt_fatal("mapping guest memory %08X+%X failed: %x", lo, (unsigned)n, rc);
 }
 
+#endif
 /* libnx calls this for any CPU exception in the process. The log gets pc/lr relative to main(), so
  * they can be looked up in the ELF (addr2line -e build/switch/sh3.elf) with main's link address. */
 static void (*crash_cb)(uintptr_t);
