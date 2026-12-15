@@ -841,9 +841,13 @@ void shader_bind_for_draw(int rhw, uint32_t vs, const int *present) {
 
     /* Uniforms: only the ones whose value changed since this program last drew. */
     if (p->halfpix >= 0) {
-        /* D3D's half-pixel offset, in the target's real pixels: in D3D pixels a bigger render target (d3d8_res.c)
-         * moved feedback effects (the transitions) by more than a texel a pass, and they slid off the screen. */
-        float hp[2] = {1.0f / (dev->vp_w * d3d_rt_scale), -1.0f / (dev->vp_h * d3d_rt_scale)};
+        /* D3D's half-pixel offset: a pixel's center is at its integer coordinates. In a bigger render target
+         * (d3d8_res.c) the offset is left out: D3D's sample points sit on texel edges, where the original size's point
+         * sampling picks one texel, but a scaled target's pixels straddle the edge, and every feedback pass of the
+         * transitions moved the image a real pixel right and down. Without it each real pixel samples its texel's
+         * center. */
+        float hp[2] = {0.0f, 0.0f};
+        if (d3d_rt_scale <= 1) { hp[0] = 1.0f / dev->vp_w; hp[1] = -1.0f / dev->vp_h; }
         if (!uni_same(pv, 0, pv->halfpix, hp, 2)) glUniform2f(p->halfpix, hp[0], hp[1]);
     }
     float vp[4] = {dev->vp_x, dev->vp_y, dev->vp_w, dev->vp_h};
