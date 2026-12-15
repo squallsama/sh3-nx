@@ -39,7 +39,9 @@ set_source_files_properties(src/d3d8/launcher.c PROPERTIES COMPILE_DEFINITIONS
 if(NINTENDO_SWITCH)
   # Built with the devkitPro toolchain (tools/build-switch.sh); OpenGL comes through EGL and mesa.
   target_include_directories(sh3 PRIVATE ${DEVKITPRO}/portlibs/switch/include)
-  target_link_libraries(sh3 PRIVATE SDL2 EGL glapi drm_nouveau stdc++ pthread m)
+  # FFmpeg (devkitPro's switch-ffmpeg) decodes the FMVs (src/win32/movie.c).
+  target_link_libraries(sh3 PRIVATE avformat avcodec swscale swresample avutil dav1d bz2 z
+                        SDL2 EGL glapi drm_nouveau stdc++ pthread m)
   nx_generate_nacp(sh3.nacp NAME "Silent Hill 3" AUTHOR "sh3-nx" VERSION "0.06-switch2")
   nx_create_nro(sh3 OUTPUT sh3-nx.nro NACP sh3.nacp NOICON)
 else()

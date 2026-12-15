@@ -771,6 +771,8 @@ static void gs_reset(void) {
     memset(gs.en, 0, sizeof gs.en);
     gs.init = 1;
 }
+/* Someone else (the movie player) changed GL state behind the cache: it starts over. */
+void gl_state_invalidate(void) { gs_reset(); }
 static void cs_enable(int i, int on) {
     if (!gs.init) gs_reset();
     uint8_t want = on ? 1 : 2;

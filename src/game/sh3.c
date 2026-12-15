@@ -191,6 +191,15 @@ void sub_0060DA50(void) {
     MEMF(0x70E67C4u) = (float)(1.0 / (frame_ticks * tick));
 }
 
+/* int movie_start(const char *path) (0x404B40): the FMVs are played here (src/win32/movie.c); the game's own
+ * start then cannot build its DirectShow graph and goes on as after the movie. */
+extern void sub_00404B40_gen(void);
+int movie_play(const char *guest_path);
+void sub_00404B40(void) {
+    if (ARG(0)) movie_play(GSTR(ARG(0)));
+    sub_00404B40_gen();
+}
+
 /* Called once after sh3.exe is loaded: the variables tools/patch_exe.py points code at. */
 void game_init(void) {
     host_arena_commit(0x0EC00000u, 0x1000);
@@ -215,6 +224,7 @@ recomp_func_t recomp_lookup_manual(uint32_t va) {
     case 0x00495B60u: return sub_00495B60;
     case 0x005F15E0u: return sub_005F15E0;
     case 0x0041B2C0u: return sub_0041B2C0;
+    case 0x00404B40u: return sub_00404B40;
     case 0x0060DA50u: return sub_0060DA50;
     }
     return NULL;
