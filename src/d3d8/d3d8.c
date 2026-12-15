@@ -1,3 +1,4 @@
+#include <pthread.h>
 /* IDirect3D8 and IDirect3DDevice8 on OpenGL. */
 #include "d3d8.h"
 #include <math.h>
@@ -435,8 +436,8 @@ METHOD(dev_Present, 5) {
             if (tk_prev) {
                 double total = (tk - tk_prev) * 1000.0 / tf / 60, bridges = (rt_bridge_ticks - br_prev) * 1000.0 / tf / 60;
                 double sleeps = (rt_sleep_ticks - sl_prev) * 1000.0 / tf / 60;
-                rt_log("frame split: %.2f ms = game code %.2f + port %.2f + Sleep %.2f (render thread, per frame)",
-                       total, total - bridges, bridges - sleeps, sleeps);
+                rt_log("frame split: %.2f ms = game code %.2f + port %.2f + Sleep %.2f (render thread %p, per frame)",
+                       total, total - bridges, bridges - sleeps, sleeps, (void *)pthread_self());
             }
             br_prev = rt_bridge_ticks;
             sl_prev = rt_sleep_ticks;

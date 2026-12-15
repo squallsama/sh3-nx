@@ -502,6 +502,17 @@ WINAPI(TlsSetValue, "TlsSetValue", 2) { tls_slot[ARG(0) & 63] = ARG(1); return 1
 /* Sleep(0) sleeps 0.1 ms rather than yielding: SH2's frame limiters spun on it until a
  * QueryPerformanceCounter deadline, which otherwise kept two cores busy doing nothing. */
 WINAPI(Sleep, "Sleep", 1) {
+    {   /* with log=1: each caller and length once, to find what sleeps on the game's own thread */
+        static uint32_t seen[64];
+        static int n;
+        const uint32_t key = MEM32(g_esp) ^ (ARG(0) << 24);
+        int known = 0;
+        for (int i = 0; i < n && !known; i++) known = seen[i] == key;
+        if (!known && n < 64) {
+            seen[n++] = key;
+            rt_log("Sleep(%u) from %08X, thread %p, frame %d", ARG(0), MEM32(g_esp), (void *)pthread_self(), rt_frame);
+        }
+    }
     uint64_t t0 = rt_ticks();
     usleep(ARG(0) ? ARG(0) * 1000u : 100);
     rt_sleep_ticks += rt_ticks() - t0;
