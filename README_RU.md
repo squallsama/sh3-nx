@@ -10,7 +10,7 @@
 
 <p align=center><b>Русский</b> · <a href="README.md">English</a></p>
 
-<p align=center><b>v0.06-switch2</b></p>
+<p align=center><b>v0.07-switch2</b></p>
 
 Форк [cutarev/sh3-nx](https://github.com/cutarev/sh3-nx), нативного порта PC-версии **Silent Hill 3** на Nintendo
 Switch от **cutarev**, перенесённый на **Nintendo Switch 2** автором **squallsama**. Работает как homebrew под
@@ -42,7 +42,7 @@ Switch (ARM64). Слой Windows, который ждёт игра (Direct3D 8, 
   только при первом посещении места.
 - Порт также собирается под Linux (x86-64), там идёт основная отладка.
 
-## Порт на Switch 2 (v0.06-switch2)
+## Порт на Switch 2 (v0.07-switch2)
 
 Собран с [libounce](https://pkg.ouncebrew.org) для kaiHEN на Switch 2; проверен на Switch 2 с kaiHEN и данными
 русской New Edition. Сборка для Switch 1 в этом форке не проверялась: для Switch 1 используйте

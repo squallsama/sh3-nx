@@ -10,7 +10,7 @@
 
 <p align=center><a href="README_RU.md">Русский</a> · <b>English</b></p>
 
-<p align=center><b>v0.06-switch2</b></p>
+<p align=center><b>v0.07-switch2</b></p>
 
 A fork of [cutarev/sh3-nx](https://github.com/cutarev/sh3-nx), the native Nintendo Switch port of the PC version
 of **Silent Hill 3** by **cutarev**, brought to the **Nintendo Switch 2** by **squallsama**. It runs as homebrew
@@ -42,7 +42,7 @@ is reimplemented on top of SDL2 and OpenGL.
 - **Shader cache**: shaders are compiled once and kept on the SD card, so areas only stutter the first time.
 - Also builds for Linux (x86-64), which is where most of the debugging happens.
 
-## Switch 2 port (v0.06-switch2)
+## Switch 2 port (v0.07-switch2)
 
 Built with [libounce](https://pkg.ouncebrew.org) for kaiHEN on the Switch 2; tested on a Switch 2 with kaiHEN
 and the Russian New Edition data. The Switch 1 build is not tested in this fork: for the Switch 1 use
